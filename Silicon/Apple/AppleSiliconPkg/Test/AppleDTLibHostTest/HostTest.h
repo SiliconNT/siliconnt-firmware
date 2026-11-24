@@ -223,6 +223,8 @@ typedef struct
     UINT32       SartCompatibleLength;
     CONST UINT32 *ClockGates;       // "clock-gates" of ans
     UINT32       ClockGatesLength;
+    CONST UINT32 *SartInterrupts;   // NULL leaves the property out, as on the M4
+    UINT32       SartInterruptsLength;
 } TEST_ANS;
 
 //
@@ -359,8 +361,11 @@ STATIC VOID BuildAns(IN CONST TEST_ANS *Ans)
     }
     if((Ans->Omit & OMIT_SART) == 0) {
         Node(1 + ((Ans->Omit & OMIT_SART_REG) == 0 ? 1 : 0) + ((Ans->Omit & OMIT_SART_VERSION) == 0 ? 1 : 0) +
-             (Ans->SartCompatible != NULL ? 1 : 0), 0);
+             (Ans->SartCompatible != NULL ? 1 : 0) + (Ans->SartInterrupts != NULL ? 1 : 0), 0);
         Name("sart-ans");
+        if(Ans->SartInterrupts != NULL) {
+            Prop("interrupts", Ans->SartInterrupts, Ans->SartInterruptsLength);
+        }
         if(Ans->SartCompatible != NULL) {
             Prop("compatible", Ans->SartCompatible, Ans->SartCompatibleLength);
         }

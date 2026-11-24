@@ -318,7 +318,8 @@ RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 
 //   Sart         "reg" entry 0 of /arm-io/sart-ans.
 //
 // The interrupts, AIC numbers from "interrupts" of /arm-io/ans:
-//   NvmeAic      The controller's line: the entry "nvme-interrupt-idx" names.
+//   NvmeAic      The controller's line: the entry "nvme-interrupt-idx" names,
+//                NvmeLine.
 //   MailboxAic   The mailbox line "a message has come in": entry 2. In every
 //                coprocessor node of the M4's tree the four mailbox lines come
 //                first, as n+1, n, n+3, n+2; Linux calls n+3 "recv-not-empty".
@@ -337,6 +338,8 @@ typedef struct
     UINT32           NvmeAic;
     UINT32           MailboxAic;
     BOOLEAN          SecureBar;     // "nvme-secure-bar" is there
+    UINT32           NvmeEntry;     // which entry of "reg" Nvme starts at, from 0
+    UINT32           NvmeLine;      // which value of "interrupts" NvmeAic is, from 0
 } APPLE_ANS;
 
 #define APPLE_ANS_MAILBOX_LINES    4   // the first values of "interrupts"
@@ -418,7 +421,8 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
 //         entry taken through "ranges" of /arm-io like AppleGetUartBase(); the SRAM
 //         last. A range that overlaps an entry of "reg" of the power manager
 //         (/arm-io/pmgr, and /arm-io/pmgr-child where there is one) is marked: it
-//         is not the device's own.
+//         is not the device's own. So is an entry of "reg" of size 0: it describes
+//         no register (SiliconNT docs/findings/0095, "决定", 2026-11-24).
 // Lines   AIC numbers, in the same order of nodes, each in the order of "interrupts".
 //
 // The strings point to constants of the library.
@@ -427,12 +431,19 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
 #define APPLE_DEVICE_MAX_LINES   64
 #define APPLE_DEVICE_NO_ENTRY    MAX_UINT32
 
+typedef enum
+{
+    AppleRangeOwn,          // the device's own registers
+    AppleRangePowerManager, // overlaps the registers of the power manager
+    AppleRangeEmpty         // an entry of "reg" of size 0
+} APPLE_DEVICE_RANGE_KIND;
+
 typedef struct
 {
-    CONST CHAR8      *Block;        // the node it is from, or with APPLE_DEVICE_NO_ENTRY what it is
-    UINT32           Entry;         // which entry of "reg", from 0
-    APPLE_MMIO_RANGE Range;
-    BOOLEAN          PowerManager;  // overlaps the registers of the power manager
+    CONST CHAR8             *Block; // the node it is from, or with APPLE_DEVICE_NO_ENTRY what it is
+    UINT32                  Entry;  // which entry of "reg", from 0
+    APPLE_MMIO_RANGE        Range;
+    APPLE_DEVICE_RANGE_KIND Kind;
 } APPLE_DEVICE_RANGE;
 
 typedef struct
@@ -468,8 +479,8 @@ typedef struct
 // RETURN_NOT_FOUND          One of the nodes, its "reg" or its "interrupts" is
 //                           missing; or what AppleGetUartBase() needs of /arm-io.
 // RETURN_INVALID_PARAMETER  A "reg" is not one or more whole entries, or one of
-//                           them is of size 0 or wraps around the address space;
-//                           an "interrupts" is not one or more 32-bit values.
+//                           them wraps around the address space; an "interrupts"
+//                           is not one or more 32-bit values.
 // RETURN_UNSUPPORTED        More ranges or lines than there is room for.
 //
 // Device->SramStatus when the device is read and the SRAM is not:
@@ -491,5 +502,15 @@ RETURN_STATUS AppleGetMtp(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Devi
 // bytes long, the size is 0 or the region wraps around, RETURN_UNSUPPORTED as above.
 //
 RETURN_STATUS AppleGetSmc(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Device);
+
+//
+// The internal disk controller, whole: /arm-io/ans and the SART of its DMA,
+// /arm-io/sart-ans. AppleGetAns() picks out of it what a driver must be told.
+// /arm-io/sart-ans has no "interrupts" on the M4; it need not have any. There is
+// no SRAM: SramStatus is RETURN_NOT_FOUND.
+//
+// The statuses are those of AppleGetMtp().
+//
+RETURN_STATUS AppleGetAnsDevice(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Device);
 
 #endif /* APPLEDTLIB_H */

@@ -351,6 +351,10 @@ STATIC VOID CheckResources(VOID)
     CASE("dart-two-ranges", EDITS(EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0x94810000, 1, 0x4000, 0)));
     CASE("dart-one-range", EDITS(EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0)),
          ASL({ "memory dart-mtp-1", NULL }, MEMORY_NAMES(MTP_NAMES, "\"dart-mtp-0\"", DOCK_NAMES, SRAM_NAME)));
+    // An entry of size 0 is left out and not named; the others keep their numbers
+    CASE("dart-empty-range", EDITS(EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0, 0, 0, 0, 0x94810000, 1, 0x4000, 0)),
+         ASL(MEMORY_NAMES(MTP_NAMES, "\"dart-mtp-0\", \"dart-mtp-2\"", DOCK_NAMES, SRAM_NAME)));
+    Expect(mMtp.Device.Ranges[3].Kind == AppleRangeEmpty, "dart-empty-range: that is what it says");
     CASE("twelve-dockchannel-ranges",
          EDITS(EDIT_WORDS("dockchannel-mtp", "reg",
                           0x94b00000, 1, 0x1000, 0, 0x94b14000, 1, 0x1000, 0, 0x94b30000, 1, 0x1000, 0, 0x94b34000, 1, 0x1000, 0, 0x94b28000, 1, 0x1000, 0,
@@ -376,7 +380,7 @@ STATIC VOID CheckResources(VOID)
              ASL({ "memory dart-mtp-1", QWORD("0x394810000", "0x394813FFF", "0x4000") "\n" QWORD("0x3882A4000", "0x3882A7FFF", "0x4000") },
                  MEMORY_NAMES(MTP_NAMES, DART_NAMES ", \"dart-mtp-2\"", DOCK_NAMES, SRAM_NAME)),
              .Machine = &Machine);
-        Expect(!mMtp.Device.Ranges[4].PowerManager, "power-manager-elsewhere: no range is said to be shared");
+        Expect(mMtp.Device.Ranges[4].Kind == AppleRangeOwn, "power-manager-elsewhere: no range is said to be shared");
     }
 
     CASE("no-carveout-memory-map", EDITS(EDIT_NO_NODE("carveout-memory-map")),
@@ -423,7 +427,9 @@ STATIC VOID CheckNoNode(VOID)
     UINTN         OnlyAnsSize;
     APPLE_CPU     Cpus[APPLE_MAX_CPUS];
     UINTN         CpuCount;
+    UINT64        UartBase;
     UINT32        ChipId;
+    ANS_NODE      Ans;
     TEST_MACHINE  Machine;
 
     CASE("no-mtp", EDITS(EDIT_NO_NODE("mtp")), .MtpOutcome = CoprocessorNodeNoDevice);
@@ -488,16 +494,24 @@ STATIC VOID CheckNoNode(VOID)
     CASE("no-mtp-no-smc-no-table", EDITS(EDIT_NO_NODE("mtp"), EDIT_NO_NODE("smc")), .MtpOutcome = CoprocessorNodeNoDevice, .SmcOutcome = CoprocessorNodeNoDevice, .Machine = &Machine);
 
     //
-    // Neither node: the DSDT of the firmware before there were these nodes, byte for byte
+    // Neither node: the DSDT with the cores and the disk controller alone, byte for byte
     //
-    OnlyAnsSize = ReadStatic(STATIC_979AB44 "Dsdt.aml", OnlyAns, sizeof(OnlyAns));
+    if(!Expect(ReadMachine(&mM4MacBookProWithAns, Cpus, &CpuCount, &UartBase, &ChipId), "a tree with neither: it is read")) {
+        return;
+    }
+    FindAnsNode(BuiltTree(), &Ans);
+    OnlyAnsSize = DsdtSizeWith(Cpus, CpuCount, &Ans.Node);
+    if(!Expect(Ans.Outcome == AnsNodeMade && OnlyAnsSize <= sizeof(OnlyAns) && DsdtBuildWith(ChipId, CREATOR_REVISION, Cpus, CpuCount, &Ans.Node, OnlyAns) == RETURN_SUCCESS,
+               "a tree with neither: the DSDT with the disk controller alone")) {
+        return;
+    }
     CASE("neither", EDITS(EDIT_NO_NODE("smc"), EDIT_NO_NODE("dockchannel-mtp")), .MtpOutcome = CoprocessorNodeNoDevice, .SmcOutcome = CoprocessorNodeNoDevice);
     Machine = mM4MacBookProWithAns;
-    Expect(BuildWhole(&Machine, Cpus, &CpuCount, &ChipId) == OnlyAnsSize && memcmp(mTable, OnlyAns, OnlyAnsSize) == 0, "a tree with neither: the DSDT of 979ab44, byte for byte");
+    Expect(BuildWhole(&Machine, Cpus, &CpuCount, &ChipId) == OnlyAnsSize && memcmp(mTable, OnlyAns, OnlyAnsSize) == 0, "a tree with neither: that DSDT, byte for byte");
     Machine           = mM4MacBookProWhole;
     Machine.Edits     = (CONST TEST_EDIT[]){ EDIT_WORDS("smc", "interrupts", 2000), EDIT_NO_PROPERTY("mtp", "reg") };
     Machine.EditCount = 2;
-    Expect(BuildWhole(&Machine, Cpus, &CpuCount, &ChipId) == OnlyAnsSize && memcmp(mTable, OnlyAns, OnlyAnsSize) == 0, "a tree from which neither can be described: the DSDT of 979ab44, byte for byte");
+    Expect(BuildWhole(&Machine, Cpus, &CpuCount, &ChipId) == OnlyAnsSize && memcmp(mTable, OnlyAns, OnlyAnsSize) == 0, "a tree from which neither can be described: that DSDT, byte for byte");
 
     //
     // With them, what was there before is still the same: up to the end of ANS0, but for the length of the scope
@@ -506,7 +520,7 @@ STATIC VOID CheckNoNode(VOID)
         UINTN Size = BuildWhole(&mM4MacBookProWhole, Cpus, &CpuCount, &ChipId);
 
         Expect(Size > 4095 && mTable[36] == 0x10 && mTable[37] >> 6 == 2 && memcmp(mTable + 40, OnlyAns + 39, OnlyAnsSize - 39) == 0,
-               "the cores and ANS0 are as in the DSDT of 979ab44, byte for byte; the scope has three bytes of length");
+               "the cores and ANS0 are as in that DSDT, byte for byte; the scope has three bytes of length");
     }
 }
 
@@ -899,7 +913,7 @@ STATIC VOID CheckRealTree(IN CONST CHAR8 *TreeFile, IN CONST CHAR8 *AslFile)
     memcpy(&Table[2], mAicToGicOfM4MacBookPro, sizeof(mAicToGicOfM4MacBookPro));
 
     FindAnsNode(&Info, &Ans);
-    Expect(Ans.Outcome == AnsNodeMade && SameNode(&Ans.Node, &mM4Node), "whole tree: the disk controller as before");
+    Expect(Ans.Outcome == AnsNodeMade && SameNode(&Ans.Node, &mM4Node), "whole tree: the disk controller as in the M4's tree of the tests");
     FindNodes(&Info);
     if(!Expect(mMtp.Outcome == CoprocessorNodeMade && mSmc.Outcome == CoprocessorNodeMade && mMtp.Properties.SkippedCount == 0 && mSmc.Properties.SkippedCount == 0 &&
                mMtp.Dsdt.PropertyCount == 48 && mSmc.Dsdt.PropertyCount == 46, "whole tree: both nodes, 48 and 46 properties, none skipped")) {

@@ -7,7 +7,7 @@
 #                       without a host), AppleGetMmioSpan(), AppleGetChipId()
 #   AicToGicTest.c      AppleGetAicToGic(), AppleFindGicInterrupt()
 #   AnsTest.c           AppleGetAns(), AppleGetAnsSartVersion(), AppleGetAnsPmgr()
-#   CoprocessorTest.c   AppleGetMtp(), AppleGetSmc()
+#   CoprocessorTest.c   AppleGetMtp(), AppleGetSmc(), AppleGetAnsDevice()
 # and of what Library/AppleUartSerialPortLib answers with a serial port and without:
 #   SerialPortLibTest.c
 # Needs: cc. Usage: ./run.sh

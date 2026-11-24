@@ -12,8 +12,10 @@
   The node of the internal disk controller (Drivers/AcpiPlatformDxe/AnsNode.c):
   from the M4 MacBook Pro's tree with its power manager and its table of
   interrupt numbers, the values it must have; from trees that lack something, no
-  node and the DSDT of the processors alone, the static one. With the node, the
-  DSDT is the one of commit 979ab44 (Static979ab44/), byte for byte.
+  node and the DSDT of the processors alone, the static one. What the driver of
+  the controller takes by position, the first four register ranges and the first two
+  interrupts, is in the node as in the DSDT of commit 979ab44 (Static979ab44/), which
+  held nothing else, byte for byte.
 
   The nodes of MTP and SMC (Drivers/AcpiPlatformDxe/CoprocessorNode.c):
   CoprocessorNodeTest.h. How AML is written (AmlWriter.c): AmlTest.h.
@@ -28,6 +30,8 @@
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
+
+#define _GNU_SOURCE     // memmem()
 
 #include "../../../../Silicon/Apple/AppleSiliconPkg/Test/AppleDTLibHostTest/HostTest.h"
 
@@ -283,9 +287,8 @@ STATIC RETURN_STATUS DsdtBuildWith(IN UINT32 OemRevision, IN UINT32 CreatorRevis
 //
 STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
 {
-    CONST APPLE_MMIO_RANGE *Ranges[4] = { &Ans->Nvme, &Ans->Coprocessor, &Ans->Sart, &Ans->Pmgr };
-    UINTN                  Used;
-    UINTN                  Index;
+    UINTN Used;
+    UINTN Index;
 
     Used = snprintf(Asl, Room,
                     "    Device (ANS0) {\n"
@@ -293,21 +296,34 @@ STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
                     "      Name (_UID, 0)\n"
                     "      Name (_CCA, 0)\n"
                     "      Name (_CRS, ResourceTemplate () {\n");
-    for(Index = 0; Index < ARRAY_SIZE(Ranges); Index++) {
+    for(Index = 0; Index < Ans->RangeCount; Index++) {
+        CONST APPLE_MMIO_RANGE *Range = &Ans->Ranges[Index].Range;
+
         Used += snprintf(Asl + Used, Room - Used,
                          "        QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite, 0x0, 0x%llX, 0x%llX, 0x0, 0x%llX)\n",
-                         (unsigned long long)Ranges[Index]->Base, (unsigned long long)(Ranges[Index]->Base + (Ranges[Index]->Size - 1)),
-                         (unsigned long long)Ranges[Index]->Size);
+                         (unsigned long long)Range->Base, (unsigned long long)(Range->Base + (Range->Size - 1)), (unsigned long long)Range->Size);
+    }
+    for(Index = 0; Index < Ans->LineCount; Index++) {
+        Used += snprintf(Asl + Used, Room - Used, "        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { %u }\n", (unsigned)Ans->Gsiv[Index]);
     }
     Used += snprintf(Asl + Used, Room - Used,
-                     "        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { %u }\n"
-                     "        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { %u }\n"
-                     "      })\n",
-                     (unsigned)Ans->NvmeGsiv, (unsigned)Ans->MailboxGsiv);
-    Used += snprintf(Asl + Used, Room - Used,
+                     "      })\n"
                      "      Name (_DSD, Package () {\n"
                      "        ToUUID (\"daffd814-6eba-4d8c-8a91-bc9bbf4aa301\"),\n"
-                     "        Package () {\n");
+                     "        Package () {\n"
+                     "          Package (2) { \"memory-names\", Package () {");
+    for(Index = 0; Index < Ans->RangeCount; Index++) {
+        Used += snprintf(Asl + Used, Room - Used, "%s \"%s", Index == 0 ? "" : ",", Ans->Ranges[Index].Block);
+        if(Ans->Ranges[Index].Entry != APPLE_DEVICE_NO_ENTRY) {
+            Used += snprintf(Asl + Used, Room - Used, "-%u", (unsigned)Ans->Ranges[Index].Entry);
+        }
+        Used += snprintf(Asl + Used, Room - Used, "\"");
+    }
+    Used += snprintf(Asl + Used, Room - Used, " } },\n          Package (2) { \"interrupt-names\", Package () {");
+    for(Index = 0; Index < Ans->LineCount; Index++) {
+        Used += snprintf(Asl + Used, Room - Used, "%s \"%s-%u\"", Index == 0 ? "" : ",", Ans->Lines[Index].Block, (unsigned)Ans->Lines[Index].Entry);
+    }
+    Used += snprintf(Asl + Used, Room - Used, " } },\n");
     if(Ans->SecureBar) {
         Used += snprintf(Asl + Used, Room - Used, "          Package (2) { \"nvme-secure-bar\", 1 },\n");
     }
@@ -328,7 +344,7 @@ STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
 STATIC VOID WriteDsdt(IN CONST CHAR8 *Name, IN CONST APPLE_CPU *Cpus, IN UINTN Count, IN CONST DSDT_ANS *Ans, IN UINT32 ChipId)
 {
     STATIC CONST CHAR8 Suffix[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    CHAR8              Asl[8192];
+    STATIC CHAR8       Asl[65536];
     UINTN              Used;
     UINTN              Index;
     UINTN              Size = DsdtSizeWith(Cpus, Count, Ans);
@@ -372,28 +388,77 @@ STATIC VOID WriteDsdtOfNumbers(IN CONST CHAR8 *Name, IN CONST UINT32 *Numbers, I
     } while(0)
 
 //
-// The disk controller's node the M4 MacBook Pro must get: the registers of
-// /arm-io/ans and /arm-io/sart-ans (SiliconNT findings/0057, conclusion 20, and
-// findings/0062), the controller's register in the power manager at
-// 0x3_8070_0538, four bytes (findings/0071, conclusion 31), AIC 1018 and 1006 as
-// GIC 258 and 257, "nvme-secure-bar", SART version 3 (conclusion 32)
+// The disk controller's node the M4 MacBook Pro must get: first what the driver goes
+// by, the registers of /arm-io/ans and /arm-io/sart-ans (SiliconNT findings/0057,
+// conclusion 20, and findings/0062), the controller's register in the power manager
+// at 0x3_8070_0538, four bytes (findings/0071, conclusion 31), AIC 1018 and 1006 as
+// GIC 258 and 257; then the rest of the two nodes' "reg" and "interrupts"
+// (findings/0086): entry 2 of ans is empty, entries 0 and 9 are the first ranges;
+// the last 0x400 bytes of entry 1 of sart-ans are in entry 6 of ans and its entry 2
+// is in entry 3. "nvme-secure-bar", SART version 3 (findings/0071, conclusion 32).
 //
 STATIC CONST DSDT_ANS mM4Node = {
-    { 0x4c5cc0000ULL, 0x60000 },
-    { 0x481600000ULL, 0x88000 },
-    { 0x485c50000ULL, 0xc000 },
-    { 0x380700538ULL, 4 },
-    258, 257, TRUE, 3
+    {
+        { "ans", 9, { 0x4c5cc0000ULL, 0x60000 } },
+        { "ans", 0, { 0x481600000ULL, 0x88000 } },
+        { "sart-ans", 0, { 0x485c50000ULL, 0xc000 } },
+        { "ans-pmgr", APPLE_DEVICE_NO_ENTRY, { 0x380700538ULL, 4 } },
+        { "ans", 1, { 0x481050000ULL, 0x4000 } },
+        { "ans", 3, { 0x485cc0000ULL, 0x60000 } },
+        { "ans", 4, { 0x483000000ULL, 0x1000000 } },
+        { "ans", 5, { 0x485b90000ULL, 0xc000 } },
+        { "ans", 6, { 0x485d47c00ULL, 0x4000 } },
+        { "ans", 7, { 0x485d60000ULL, 0x8000 } },
+        { "ans", 8, { 0x485d70000ULL, 0x8000 } },
+        { "ans", 10, { 0x485c00000ULL, 0x4000 } },
+        { "ans", 11, { 0x485c20000ULL, 0x4000 } },
+        { "ans", 12, { 0x485b00000ULL, 0x30000 } },
+        { "sart-ans", 1, { 0x485d44000ULL, 0x3c00 } },
+    },
+    15,
+    { { "ans", 4, 1018 }, { "ans", 2, 1006 }, { "ans", 0, 1004 }, { "ans", 1, 1003 }, { "ans", 3, 1005 } },
+    { 258, 257, 255, 254, 256 },
+    5,
+    TRUE, 3
 };
 
 STATIC BOOLEAN SameNode(IN CONST DSDT_ANS *A, IN CONST DSDT_ANS *B)
 {
-    return A->Nvme.Base == B->Nvme.Base && A->Nvme.Size == B->Nvme.Size &&
-           A->Coprocessor.Base == B->Coprocessor.Base && A->Coprocessor.Size == B->Coprocessor.Size &&
-           A->Sart.Base == B->Sart.Base && A->Sart.Size == B->Sart.Size &&
-           A->Pmgr.Base == B->Pmgr.Base && A->Pmgr.Size == B->Pmgr.Size &&
-           A->NvmeGsiv == B->NvmeGsiv && A->MailboxGsiv == B->MailboxGsiv && A->SecureBar == B->SecureBar &&
-           A->SartVersion == B->SartVersion;
+    UINTN Index;
+
+    if(A->RangeCount != B->RangeCount || A->LineCount != B->LineCount || A->SecureBar != B->SecureBar || A->SartVersion != B->SartVersion) {
+        return FALSE;
+    }
+    for(Index = 0; Index < A->RangeCount; Index++) {
+        CONST APPLE_DEVICE_RANGE *Left  = &A->Ranges[Index];
+        CONST APPLE_DEVICE_RANGE *Right = &B->Ranges[Index];
+
+        if(strcmp(Left->Block, Right->Block) != 0 || Left->Entry != Right->Entry || Left->Range.Base != Right->Range.Base || Left->Range.Size != Right->Range.Size ||
+           Left->Kind != AppleRangeOwn) {
+            return FALSE;
+        }
+    }
+    for(Index = 0; Index < A->LineCount; Index++) {
+        if(strcmp(A->Lines[Index].Block, B->Lines[Index].Block) != 0 || A->Lines[Index].Entry != B->Lines[Index].Entry || A->Lines[Index].Aic != B->Lines[Index].Aic ||
+           A->Gsiv[Index] != B->Gsiv[Index]) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+STATIC VOID PrintNode(IN CONST DSDT_ANS *Node)
+{
+    UINTN Index;
+
+    for(Index = 0; Index < Node->RangeCount; Index++) {
+        printf("      %s-%d 0x%llx+0x%llx\n", Node->Ranges[Index].Block, (int)Node->Ranges[Index].Entry, (unsigned long long)Node->Ranges[Index].Range.Base,
+               (unsigned long long)Node->Ranges[Index].Range.Size);
+    }
+    for(Index = 0; Index < Node->LineCount; Index++) {
+        printf("      %s-%u AIC %u GIC %u\n", Node->Lines[Index].Block, (unsigned)Node->Lines[Index].Entry, (unsigned)Node->Lines[Index].Aic, (unsigned)Node->Gsiv[Index]);
+    }
+    printf("      secure-bar %d sart-version %u\n", (int)Node->SecureBar, (unsigned)Node->SartVersion);
 }
 
 //
@@ -418,12 +483,8 @@ STATIC VOID CheckAnsNode(IN CONST CHAR8 *Name, IN CONST TEST_MACHINE *Machine, I
     memset(&Ans, 0x5a, sizeof(Ans));
     FindAnsNode(BuiltTree(), &Ans);
     if(!Expect(Ans.Outcome == ExpectedOutcome && SameNode(&Ans.Node, ExpectedNode != NULL ? ExpectedNode : &Zero), Line)) {
-        printf("      outcome %d status 0x%llx nvme 0x%llx+0x%llx coprocessor 0x%llx+0x%llx sart 0x%llx+0x%llx pmgr 0x%llx+0x%llx gsiv %u %u secure-bar %d sart-version %u\n",
-               (int)Ans.Outcome, (unsigned long long)Ans.Status, (unsigned long long)Ans.Node.Nvme.Base, (unsigned long long)Ans.Node.Nvme.Size,
-               (unsigned long long)Ans.Node.Coprocessor.Base, (unsigned long long)Ans.Node.Coprocessor.Size,
-               (unsigned long long)Ans.Node.Sart.Base, (unsigned long long)Ans.Node.Sart.Size,
-               (unsigned long long)Ans.Node.Pmgr.Base, (unsigned long long)Ans.Node.Pmgr.Size,
-               (unsigned)Ans.Node.NvmeGsiv, (unsigned)Ans.Node.MailboxGsiv, (int)Ans.Node.SecureBar, (unsigned)Ans.Node.SartVersion);
+        printf("      outcome %d status 0x%llx\n", (int)Ans.Outcome, (unsigned long long)Ans.Status);
+        PrintNode(&Ans.Node);
         return;
     }
     WriteDsdt(Name, Cpus, Count, Ans.Outcome == AnsNodeMade ? &Ans.Node : NULL, ChipId);
@@ -466,11 +527,91 @@ STATIC TEST_MACHINE M4With(IN CONST TEST_ANS *Ans, IN CONST UINT32 *AicToGic, IN
     return Machine;
 }
 
+// The line that is not in the table, of the tree built last
+STATIC VOID CheckMissingLine(IN CONST CHAR8 *Name, IN UINT32 Entry, IN UINT32 Aic)
+{
+    ANS_NODE Ans;
+    CHAR8    Line[256];
+
+    FindAnsNode(BuiltTree(), &Ans);
+    snprintf(Line, sizeof(Line), "%s: that is what it says", Name);
+    Expect(strcmp(Ans.MissingLine.Block, "ans") == 0 && Ans.MissingLine.Entry == Entry && Ans.MissingLine.Aic == Aic, Line);
+}
+
+//
+// Every byte once: ranges after the first four that overlap what comes before them,
+// empty ones, some of the power manager. Reg is "reg" of ans: entries 0, 3 and 9 are
+// the M4's, the others are the case's; the SART has its entry 0 alone.
+//
+typedef struct
+{
+    CONST CHAR8 *Name;
+    UINT64      Reg[3][2];      // entries 10 to 12, on the bus
+    struct {
+        UINT32 Entry;
+        UINT64 Base;
+        UINT64 Size;
+    } Expected[5];              // what is listed of them
+} RANGE_CASE;
+
+STATIC VOID CheckAnsRanges(VOID)
+{
+    // Entry 3 is 0x285cc0000+0x60000 on the bus, up to 0x285d1ffff
+    STATIC CONST RANGE_CASE Cases[] = {
+        { "apart",             { { 0x290000000ULL, 0x1000 }, { 0x290001000ULL, 0x1000 }, { 0x290002000ULL, 1 } },
+                               { { 10, 0x490000000ULL, 0x1000 }, { 11, 0x490001000ULL, 0x1000 }, { 12, 0x490002000ULL, 1 } } },
+        { "the-same-twice",    { { 0x290000000ULL, 0x1000 }, { 0x290000000ULL, 0x1000 }, { 0, 0 } },
+                               { { 10, 0x490000000ULL, 0x1000 } } },
+        { "empty",             { { 0x290000000ULL, 0 }, { 0, 0 }, { 0xfffffffffffff000ULL, 0 } }, { { 0 } } },
+        { "inside",            { { 0x285cc0000ULL, 1 }, { 0x285d00000ULL, 0x1000 }, { 0x285d1ffffULL, 1 } }, { { 0 } } },
+        { "before-and-into",   { { 0x285cbf000ULL, 0x1001 }, { 0, 0 }, { 0, 0 } }, { { 10, 0x485cbf000ULL, 0x1000 } } },
+        { "out-of-and-after",  { { 0x285d1ffffULL, 0x1001 }, { 0, 0 }, { 0, 0 } }, { { 10, 0x485d20000ULL, 0x1000 } } },
+        { "around",            { { 0x285cbf000ULL, 0x62000 }, { 0, 0 }, { 0, 0 } },
+                               { { 10, 0x485cbf000ULL, 0x1000 }, { 10, 0x485d20000ULL, 0x1000 } } },
+        { "around-three",      { { 0x290001000ULL, 0x1000 }, { 0x290003000ULL, 0x1000 }, { 0x290000000ULL, 0x5000 } },
+                               { { 10, 0x490001000ULL, 0x1000 }, { 11, 0x490003000ULL, 0x1000 }, { 12, 0x490000000ULL, 0x1000 },
+                                 { 12, 0x490002000ULL, 0x1000 }, { 12, 0x490004000ULL, 0x1000 } } },
+        { "to-the-top",        { { 0xfffffffffffff000ULL, 0x1000 }, { 0xffffffffffffe000ULL, 0x2000 }, { 0, 0 } },
+                               { { 10, 0xfffffffffffff000ULL, 0x1000 }, { 11, 0xffffffffffffe000ULL, 0x1000 } } },
+        { "power-manager",     { { 0x180700000ULL, 4 }, { 0x1806ff000ULL, 0x1001 }, { 0x290000000ULL, 1 } }, { { 12, 0x490000000ULL, 1 } } },
+    };
+    STATIC UINT64 Reg[13][2];
+    TEST_ANS      Ans;
+    TEST_MACHINE  Machine;
+    DSDT_ANS      Node;
+    UINTN         Case;
+    UINTN         Index;
+    CHAR8         Name[64];
+
+    for(Case = 0; Case < ARRAY_SIZE(Cases); Case++) {
+        memset(Reg, 0, sizeof(Reg));
+        memcpy(Reg[0], mAnsRegOfM4MacBookPro[0], sizeof(Reg[0]));
+        memcpy(Reg[3], mAnsRegOfM4MacBookPro[3], sizeof(Reg[0]));
+        memcpy(Reg[9], mAnsRegOfM4MacBookPro[9], sizeof(Reg[0]));
+        memcpy(Reg[10], Cases[Case].Reg, sizeof(Cases[Case].Reg));
+        Ans               = mAnsOfM4MacBookPro;
+        Ans.Reg           = (CONST UINT64 (*)[2])Reg;
+        Ans.SartRegLength = sizeof(mSartRegOfM4MacBookPro[0]);
+        Machine           = M4With(&Ans, mAicToGicOfM4MacBookPro, ARRAY_SIZE(mAicToGicOfM4MacBookPro));
+
+        Node            = mM4Node;
+        Node.Ranges[4]  = mM4Node.Ranges[5];
+        Node.RangeCount = 5;
+        for(Index = 0; Index < ARRAY_SIZE(Cases[Case].Expected) && Cases[Case].Expected[Index].Size != 0; Index++) {
+            Node.Ranges[Node.RangeCount++] = (APPLE_DEVICE_RANGE){ "ans", Cases[Case].Expected[Index].Entry, { Cases[Case].Expected[Index].Base, Cases[Case].Expected[Index].Size } };
+        }
+        snprintf(Name, sizeof(Name), "ranges-%s", Cases[Case].Name);
+        CheckAnsNode(Name, &Machine, AnsNodeMade, &Node);
+    }
+}
+
 STATIC VOID CheckAnsNodes(VOID)
 {
     STATIC UINT32 WithoutNvmeLine[ARRAY_SIZE(mAicToGicOfM4MacBookPro)];
     STATIC UINT32 WithoutMailboxLine[ARRAY_SIZE(mAicToGicOfM4MacBookPro)];
+    STATIC UINT32 WithoutLine[ARRAY_SIZE(mAicToGicOfM4MacBookPro)];
     STATIC CONST UINT32 Descending[] = { 1018, 1006 };
+    STATIC CONST UINT32 OtherLines[] = { 1004, 1003, 1005 };
     TEST_MACHINE  Machine;
     TEST_ANS      Ans;
     DSDT_ANS      Node;
@@ -496,9 +637,53 @@ STATIC VOID CheckAnsNodes(VOID)
     Ans.SecureBar = FALSE;
     Machine       = M4With(&Ans, mAicToGicOfM4MacBookPro, ARRAY_SIZE(mAicToGicOfM4MacBookPro));
     Node          = mM4Node;
-    Node.Nvme.Base = 0x485cc0000ULL;
     Node.SecureBar = FALSE;
+    // Entry 3 is what the driver goes by, entry 9 is one of the rest
+    Node.Ranges[0].Entry      = 3;
+    Node.Ranges[0].Range.Base = 0x485cc0000ULL;
+    for(Index = 5; Index < 10; Index++) {
+        Node.Ranges[Index] = mM4Node.Ranges[Index + 1];
+    }
+    Node.Ranges[10].Entry      = 9;
+    Node.Ranges[10].Range.Base = 0x4c5cc0000ULL;
+    Node.Ranges[10].Range.Size = 0x10000;
     CheckAnsNode("m4-macbook-pro-ans-no-secure-bar", &Machine, AnsNodeMade, &Node);
+
+    CheckAnsRanges();
+
+    // Lines of the SART after those of the controller
+    {
+        STATIC CONST UINT32 SartLines[] = { 1505, 0 };
+
+        Ans                      = mAnsOfM4MacBookPro;
+        Ans.SartInterrupts       = SartLines;
+        Ans.SartInterruptsLength = sizeof(SartLines);
+        Machine                  = M4With(&Ans, mAicToGicOfM4MacBookPro, ARRAY_SIZE(mAicToGicOfM4MacBookPro));
+        Node                     = mM4Node;
+        Node.Lines[5]            = (APPLE_DEVICE_LINE){ "sart-ans", 0, 1505 };
+        Node.Gsiv[5]             = 428;
+        Node.Lines[6]            = (APPLE_DEVICE_LINE){ "sart-ans", 1, 0 };
+        Node.Gsiv[6]             = 32;
+        Node.LineCount           = 7;
+        CheckAnsNode("sart-with-lines", &Machine, AnsNodeMade, &Node);
+    }
+
+    // The controller's line last of six: the others in the order of the tree
+    {
+        STATIC CONST UINT32 Interrupts[] = { 1004, 1003, 1006, 1005, 0, 1018 };
+
+        Ans                  = mAnsOfM4MacBookPro;
+        Ans.Interrupts       = Interrupts;
+        Ans.InterruptsLength = sizeof(Interrupts);
+        Ans.NvmeInterruptIdx = 5;
+        Machine              = M4With(&Ans, mAicToGicOfM4MacBookPro, ARRAY_SIZE(mAicToGicOfM4MacBookPro));
+        Node                 = mM4Node;
+        Node.Lines[0].Entry  = 5;
+        Node.Lines[5]        = (APPLE_DEVICE_LINE){ "ans", 4, 0 };
+        Node.Gsiv[5]         = 32;
+        Node.LineCount       = 6;
+        CheckAnsNode("six-lines", &Machine, AnsNodeMade, &Node);
+    }
 
     // Only the lines of the disk controller in the table: they are GIC 32 to 36
     {
@@ -506,8 +691,11 @@ STATIC VOID CheckAnsNodes(VOID)
 
         Machine          = M4With(&mAnsOfM4MacBookPro, Lines, ARRAY_SIZE(Lines));
         Node             = mM4Node;
-        Node.MailboxGsiv = 35;
-        Node.NvmeGsiv    = 36;
+        Node.Gsiv[0]     = 36;
+        Node.Gsiv[1]     = 35;
+        Node.Gsiv[2]     = 33;
+        Node.Gsiv[3]     = 32;
+        Node.Gsiv[4]     = 34;
         CheckAnsNode("m4-macbook-pro-ans-short-table", &Machine, AnsNodeMade, &Node);
     }
 
@@ -527,11 +715,47 @@ STATIC VOID CheckAnsNodes(VOID)
     CheckAnsNode("no-node-unusable-table", &Machine, AnsNodeNoTable, NULL);
 
     Machine = M4With(&mAnsOfM4MacBookPro, WithoutNvmeLine, Count);
-    CheckAnsNode("no-node-no-controller-line", &Machine, AnsNodeNvmeLineMissing, NULL);
+    CheckAnsNode("no-node-no-controller-line", &Machine, AnsNodeLineMissing, NULL);
+    CheckMissingLine("no-node-no-controller-line", 4, 1018);
     CheckNoNodeIsStatic("a table without AIC 1018: the static DSDT of 816ea14", &Machine);
 
     Machine = M4With(&mAnsOfM4MacBookPro, WithoutMailboxLine, CountMailbox);
-    CheckAnsNode("no-node-no-mailbox-line", &Machine, AnsNodeMailboxLineMissing, NULL);
+    CheckAnsNode("no-node-no-mailbox-line", &Machine, AnsNodeLineMissing, NULL);
+    CheckMissingLine("no-node-no-mailbox-line", 2, 1006);
+
+    // Nor without one of the three lines the driver does not go by
+    for(Index = 0; Index < ARRAY_SIZE(OtherLines); Index++) {
+        CHAR8  Name[64];
+        UINTN  Line;
+        UINT32 CountOther = 0;
+
+        for(Line = 0; Line < ARRAY_SIZE(mAicToGicOfM4MacBookPro); Line++) {
+            if(mAicToGicOfM4MacBookPro[Line] != OtherLines[Index]) {
+                WithoutLine[CountOther++] = mAicToGicOfM4MacBookPro[Line];
+            }
+        }
+        Machine = M4With(&mAnsOfM4MacBookPro, WithoutLine, CountOther);
+        snprintf(Name, sizeof(Name), "no-node-no-line-%u", (unsigned)OtherLines[Index]);
+        CheckAnsNode(Name, &Machine, AnsNodeLineMissing, NULL);
+        CheckMissingLine(Name, Index == 2 ? 3 : (UINT32)Index, OtherLines[Index]);
+    }
+
+    // An entry the driver does not go by that cannot be described
+    {
+        STATIC UINT64 Reg[ARRAY_SIZE(mAnsRegOfM4MacBookPro)][2];
+        ANS_NODE      Found;
+
+        memcpy(Reg, mAnsRegOfM4MacBookPro, sizeof(Reg));
+        Reg[7][0]     = 0xfffffffffffff000ULL;
+        Ans           = mAnsOfM4MacBookPro;
+        Ans.Reg       = (CONST UINT64 (*)[2])Reg;
+        Machine       = M4With(&Ans, mAicToGicOfM4MacBookPro, ARRAY_SIZE(mAicToGicOfM4MacBookPro));
+        CheckAnsNode("no-node-a-range-wraps-around", &Machine, AnsNodeNotWhole, NULL);
+        FindAnsNode(BuiltTree(), &Found);
+        Expect(Found.Status == RETURN_INVALID_PARAMETER && strcmp(Found.Whole.FailedNode, "/arm-io/ans") == 0 && strcmp(Found.Whole.FailedProperty, "reg") == 0,
+               "no-node-a-range-wraps-around: that is what it says");
+        CheckNoNodeIsStatic("a range of ans that wraps around: the static DSDT of 816ea14", &Machine);
+    }
 
     Ans      = mAnsOfM4MacBookPro;
     Ans.Omit = OMIT_ANS_INTERRUPTS;
@@ -583,12 +807,12 @@ STATIC VOID CheckAnsNodes(VOID)
         WriteDsdtOfNumbers("cores-0-to-31-ans", Numbers, ARRAY_SIZE(Numbers), &mM4Node);
     }
     Node                  = mM4Node;
-    Node.Nvme.Base        = 0xfffffffffffa0000ULL;
-    Node.Coprocessor.Base = 0;
-    Node.Coprocessor.Size = 1;
-    Node.Pmgr.Base        = 0xfffffffffffffffcULL;
-    Node.NvmeGsiv         = 1019;
-    Node.MailboxGsiv      = 32;
+    Node.Ranges[0].Range.Base = 0xfffffffffffa0000ULL;
+    Node.Ranges[1].Range.Base = 0;
+    Node.Ranges[1].Range.Size = 1;
+    Node.Ranges[3].Range.Base = 0xfffffffffffffffcULL;
+    Node.Gsiv[0]              = 1019;
+    Node.Gsiv[1]              = 32;
     Node.SecureBar        = FALSE;
     Node.SartVersion      = 0;
     WriteDsdtOfNumbers("ans-edges", (CONST UINT32[]){ 6 }, 1, &Node);
@@ -605,9 +829,29 @@ STATIC VOID CheckAnsNodes(VOID)
 }
 
 //
-// The DSDT of the M4 MacBook Pro with its disk controller is the one the firmware
-// built before other devices came, commit 979ab44: all of it, the checksum is 0 in
-// both
+// The resources in _CRS from the first memory range on (QWordMemory, 46 bytes each;
+// then Interrupt, 9 bytes each). Count: how many there are of the kind.
+//
+STATIC CONST UINT8 *FindDescriptors(IN CONST UINT8 *Table, IN UINTN Size, IN UINT8 Tag, IN UINT8 Length, OUT UINTN *Count)
+{
+    STATIC CONST UINT8 Memory[] = { 0x8a, 0x2b, 0x00 };
+    CONST UINT8        *First;
+
+    *Count = 0;
+    First  = memmem(Table, Size, Memory, sizeof(Memory));
+    while(First != NULL && First[0] != Tag) {
+        First += 3 + First[1];
+    }
+    while(First != NULL && First[0] == Tag && First[1] == Length) {
+        (*Count)++;
+        First += 3 + Length;
+    }
+    return First - *Count * (3 + (UINTN)Length);
+}
+
+//
+// What the driver of the disk controller takes by position is what the firmware
+// listed before there was anything else in the node, commit 979ab44
 //
 STATIC VOID CheckAnsAgainst979ab44(VOID)
 {
@@ -619,14 +863,26 @@ STATIC VOID CheckAnsAgainst979ab44(VOID)
     UINT8      Static[4096];
     UINTN      Size;
 
+    UINTN      NowCount;
+    UINTN      WasCount;
+    CONST UINT8 *Now;
+    CONST UINT8 *Was;
+
     Size = ReadStatic(STATIC_979AB44 "Dsdt.aml", Static, sizeof(Static));
     if(!Expect(ReadMachine(&mM4MacBookProWithAns, Cpus, &Count, &UartBase, &ChipId), "M4 MacBook Pro with its disk controller: the tree is read")) {
         return;
     }
     FindAnsNode(BuiltTree(), &Ans);
-    Expect(Ans.Outcome == AnsNodeMade && Size == 652 && Size == DsdtSizeWith(Cpus, Count, &Ans.Node) &&
-           DsdtBuildWith(ChipId, CREATOR_REVISION, Cpus, Count, &Ans.Node, mTable) == RETURN_SUCCESS &&
-           memcmp(mTable, Static, Size) == 0, "M4 MacBook Pro with its disk controller: the DSDT is the one of 979ab44, all 652 bytes");
+    if(!Expect(Ans.Outcome == AnsNodeMade && Size == 652 && DsdtBuildWith(ChipId, CREATOR_REVISION, Cpus, Count, &Ans.Node, mTable) == RETURN_SUCCESS,
+               "M4 MacBook Pro with its disk controller: the DSDT is built")) {
+        return;
+    }
+    Now = FindDescriptors(mTable, DsdtSizeWith(Cpus, Count, &Ans.Node), 0x8a, 0x2b, &NowCount);
+    Was = FindDescriptors(Static, Size, 0x8a, 0x2b, &WasCount);
+    Expect(WasCount == 4 && NowCount == 15 && memcmp(Now, Was, 4 * 46) == 0, "M4 MacBook Pro with its disk controller: 15 register ranges, the first four as in 979ab44, byte for byte");
+    Now = FindDescriptors(mTable, DsdtSizeWith(Cpus, Count, &Ans.Node), 0x89, 0x06, &NowCount);
+    Was = FindDescriptors(Static, Size, 0x89, 0x06, &WasCount);
+    Expect(WasCount == 2 && NowCount == 5 && memcmp(Now, Was, 2 * 9) == 0, "M4 MacBook Pro with its disk controller: five interrupts, the first two as in 979ab44, byte for byte");
 }
 
 STATIC VOID CheckAgainstStatic(VOID)
@@ -675,7 +931,7 @@ STATIC VOID CheckWithoutSerialPort(VOID)
         { "no uart0", TestUartLeftOut },
     };
     STATIC UINT8  Madt[4096];
-    STATIC UINT8  Dsdt[4096];
+    STATIC UINT8  Dsdt[8192];
     TEST_MACHINE  Machine = mM4MacBookProWithAns;
     APPLE_CPU     Cpus[APPLE_MAX_CPUS];
     UINTN         Count;
@@ -747,27 +1003,30 @@ STATIC VOID CheckRefusals(VOID)
         DSDT_ANS Node;
 
         Node           = mM4Node;
-        Node.Nvme.Size = 0;
+        Node.Ranges[0].Range.Size = 0;
         memset(mTable, 0xa5, sizeof(mTable));
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: an empty NVMe range is refused, nothing is written");
         Node           = mM4Node;
-        Node.Sart.Size = 0;
+        Node.Ranges[2].Range.Size = 0;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: an empty SART range is refused");
         Node           = mM4Node;
-        Node.Pmgr.Size = 0;
+        Node.Ranges[3].Range.Size = 0;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: an empty power manager range is refused");
-        Node.Pmgr.Base = 0xfffffffffffffffdULL;
-        Node.Pmgr.Size = 4;
+        Node.Ranges[3].Range.Base = 0xfffffffffffffffdULL;
+        Node.Ranges[3].Range.Size = 4;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: a power manager range past the top of the address space is refused");
         Node                  = mM4Node;
-        Node.Coprocessor.Base = 0;
-        Node.Coprocessor.Size = 0;
+        Node.Ranges[1].Range.Base = 0;
+        Node.Ranges[1].Range.Size = 0;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: an empty range at address 0 is refused");
         Node                  = mM4Node;
-        Node.Coprocessor.Base = 0xfffffffffffff000ULL;
+        Node.Ranges[1].Range.Base = 0xfffffffffffff000ULL;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER && mTable[0] == 0xa5, "DSDT: a coprocessor range past the top of the address space is refused");
-        Node.Coprocessor.Base = 0xfffffffffff78000ULL;
+        Node.Ranges[1].Range.Base = 0xfffffffffff78000ULL;
         Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_SUCCESS, "DSDT: a coprocessor range that ends at the top is taken");
+        Node                       = mM4Node;
+        Node.Ranges[14].Range.Size = 0;
+        Expect(DsdtBuildWith(0x8132, 1, Cpus, 4, &Node, mTable) == RETURN_INVALID_PARAMETER, "DSDT: an empty range that is one of the rest is refused");
     }
 }
 

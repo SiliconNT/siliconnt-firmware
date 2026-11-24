@@ -51,7 +51,9 @@
 // The disk controller, MTP and SMC
 #define MAX_DEVICE_COUNT  3
 
-// Tens of KiB each, too much for the stack
+// Tens of KiB together, too much for the stack
+STATIC ANS_NODE          mAns;
+STATIC ANS_DEVICE        mAnsDevice;
 STATIC COPROCESSOR_NODE  mMtp;
 STATIC COPROCESSOR_NODE  mSmc;
 
@@ -77,7 +79,86 @@ CopyStaticTable (
 }
 
 /**
-  One line about the disk controller: the node, or why there is none.
+  A register range of a device: in its node (Listed), or left out of it and why
+**/
+STATIC
+VOID
+PrintRange (
+  IN CONST CHAR8               *Name,
+  IN CONST APPLE_DEVICE_RANGE  *Range,
+  IN BOOLEAN                   Listed
+  )
+{
+  CONST CHAR8  *Why;
+  CHAR8        Entry[12];
+
+  Entry[0] = 0;
+  if (Range->Entry != APPLE_DEVICE_NO_ENTRY) {
+    AsciiSPrint (Entry, sizeof (Entry), "-%u", Range->Entry);
+  }
+
+  if (Listed) {
+    DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: %a memory %a%a 0x%lx+0x%lx\n", Name, Range->Block, Entry, Range->Range.Base, Range->Range.Size));
+    return;
+  }
+
+  Why = "";
+  switch (Range->Kind) {
+    case AppleRangeOwn:
+      Why = "ranges before it hold some or all of it";
+      break;
+    case AppleRangePowerManager:
+      Why = "the power manager has registers there";
+      break;
+    case AppleRangeEmpty:
+      Why = "its size is 0";
+      break;
+  }
+
+  DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: %a without %a%a 0x%lx+0x%lx: %a\n", Name, Range->Block, Entry, Range->Range.Base, Range->Range.Size, Why));
+}
+
+/**
+  What is in the disk controller's node, what was left out of it and why
+**/
+STATIC
+VOID
+PrintAnsNodeMade (
+  IN CONST ANS_NODE  *Ans
+  )
+{
+  CONST APPLE_DEVICE_RANGE  *Range;
+  CONST APPLE_MMIO_RANGE    *Other;
+  CONST APPLE_DEVICE_LINE   *Line;
+  UINTN                     Index;
+  UINTN                     Listed;
+
+  for (Index = 0; Index < Ans->Node.RangeCount; Index++) {
+    PrintRange ("ANS0", &Ans->Node.Ranges[Index], TRUE);
+  }
+
+  for (Index = 0; Index < Ans->Whole.RangeCount; Index++) {
+    Range = &Ans->Whole.Ranges[Index];
+    for (Listed = 0; Listed < Ans->Node.RangeCount; Listed++) {
+      Other = &Ans->Node.Ranges[Listed].Range;
+      if ((Other->Base == Range->Range.Base) && (Other->Size == Range->Range.Size)) {
+        break;
+      }
+    }
+
+    if (Listed == Ans->Node.RangeCount) {
+      PrintRange ("ANS0", Range, FALSE);
+    }
+  }
+
+  for (Index = 0; Index < Ans->Node.LineCount; Index++) {
+    Line = &Ans->Node.Lines[Index];
+    DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: ANS0 interrupt %a-%u AIC %u is GIC %u\n", Line->Block, Line->Entry, Line->Aic, Ans->Node.Gsiv[Index]));
+  }
+}
+
+/**
+  The disk controller: its node, or why there is none.
 **/
 STATIC
 VOID
@@ -92,21 +173,22 @@ PrintAnsNode (
         "AcpiPlatformDxe: disk controller ANS0, %a: NVMe 0x%lx+0x%lx, coprocessor 0x%lx+0x%lx, SART 0x%lx+0x%lx, "
         "power manager 0x%lx+0x%lx, controller AIC %u is GIC %u, mailbox AIC %u is GIC %u, %a, SART version %u\n",
         DSDT_ANS_HID,
-        Ans->Node.Nvme.Base,
-        Ans->Node.Nvme.Size,
-        Ans->Node.Coprocessor.Base,
-        Ans->Node.Coprocessor.Size,
-        Ans->Node.Sart.Base,
-        Ans->Node.Sart.Size,
-        Ans->Node.Pmgr.Base,
-        Ans->Node.Pmgr.Size,
-        Ans->Device.NvmeAic,
-        Ans->Node.NvmeGsiv,
-        Ans->Device.MailboxAic,
-        Ans->Node.MailboxGsiv,
+        Ans->Node.Ranges[ANS_RANGE_NVME].Range.Base,
+        Ans->Node.Ranges[ANS_RANGE_NVME].Range.Size,
+        Ans->Node.Ranges[ANS_RANGE_COPROCESSOR].Range.Base,
+        Ans->Node.Ranges[ANS_RANGE_COPROCESSOR].Range.Size,
+        Ans->Node.Ranges[ANS_RANGE_SART].Range.Base,
+        Ans->Node.Ranges[ANS_RANGE_SART].Range.Size,
+        Ans->Node.Ranges[ANS_RANGE_PMGR].Range.Base,
+        Ans->Node.Ranges[ANS_RANGE_PMGR].Range.Size,
+        Ans->Node.Lines[ANS_LINE_NVME].Aic,
+        Ans->Node.Gsiv[ANS_LINE_NVME],
+        Ans->Node.Lines[ANS_LINE_MAILBOX].Aic,
+        Ans->Node.Gsiv[ANS_LINE_MAILBOX],
         Ans->Node.SecureBar ? "nvme-secure-bar" : "no nvme-secure-bar",
         Ans->Node.SartVersion
         ));
+      PrintAnsNodeMade (Ans);
       break;
     case AnsNodeNoDevice:
       DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: no disk controller node: /arm-io/ans or /arm-io/sart-ans in the device tree cannot be read: %r\n", Ans->Status));
@@ -120,11 +202,26 @@ PrintAnsNode (
     case AnsNodeNoTable:
       DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: no disk controller node: no AIC-to-GIC table to use: %r\n", Ans->Status));
       break;
-    case AnsNodeNvmeLineMissing:
-      DEBUG ((DEBUG_WARN, "AcpiPlatformDxe: no disk controller node: the controller's line, AIC %u, is not in the AIC-to-GIC table\n", Ans->Device.NvmeAic));
+    case AnsNodeNotWhole:
+      DEBUG ((
+        DEBUG_WARN,
+        "AcpiPlatformDxe: no disk controller node: \"%a\" of %a in the device tree cannot be used: %r\n",
+        Ans->Whole.FailedProperty,
+        Ans->Whole.FailedNode,
+        Ans->Status
+        ));
       break;
-    case AnsNodeMailboxLineMissing:
-      DEBUG ((DEBUG_WARN, "AcpiPlatformDxe: no disk controller node: the mailbox line, AIC %u, is not in the AIC-to-GIC table\n", Ans->Device.MailboxAic));
+    case AnsNodeNoRoom:
+      DEBUG ((DEBUG_WARN, "AcpiPlatformDxe: no disk controller node: it has more than %u register ranges\n", (UINT32)ANS_MAX_RANGES));
+      break;
+    case AnsNodeLineMissing:
+      DEBUG ((
+        DEBUG_WARN,
+        "AcpiPlatformDxe: no disk controller node: the line %a-%u, AIC %u, is not in the AIC-to-GIC table\n",
+        Ans->MissingLine.Block,
+        Ans->MissingLine.Entry,
+        Ans->MissingLine.Aic
+        ));
       break;
   }
 }
@@ -139,11 +236,9 @@ PrintCoprocessorNodeMade (
   IN CONST COPROCESSOR_NODE  *Node
   )
 {
-  CONST APPLE_DEVICE_RANGE  *Range;
-  CONST APPLE_DEVICE_LINE   *Line;
-  CONST SKIPPED_PROPERTY    *Skipped;
-  CHAR8                     Entry[12];
-  UINTN                     Index;
+  CONST APPLE_DEVICE_LINE  *Line;
+  CONST SKIPPED_PROPERTY   *Skipped;
+  UINTN                    Index;
 
   DEBUG ((
     DEBUG_INFO,
@@ -156,17 +251,7 @@ PrintCoprocessorNodeMade (
     ));
 
   for (Index = 0; Index < Node->Device.RangeCount; Index++) {
-    Range    = &Node->Device.Ranges[Index];
-    Entry[0] = 0;
-    if (Range->Entry != APPLE_DEVICE_NO_ENTRY) {
-      AsciiSPrint (Entry, sizeof (Entry), "-%u", Range->Entry);
-    }
-
-    if (Range->PowerManager) {
-      DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: %a without %a%a 0x%lx+0x%lx: the power manager has registers there\n", Name, Range->Block, Entry, Range->Range.Base, Range->Range.Size));
-    } else {
-      DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: %a memory %a%a 0x%lx+0x%lx\n", Name, Range->Block, Entry, Range->Range.Base, Range->Range.Size));
-    }
+    PrintRange (Name, &Node->Device.Ranges[Index], Node->Device.Ranges[Index].Kind == AppleRangeOwn);
   }
 
   if (RETURN_ERROR (Node->Device.SramStatus)) {
@@ -254,8 +339,6 @@ AcpiPlatformEntryPoint (
   UINTN                    Index;
   UINTN                    TableKey;
   UINT64                   BootMpidr;
-  ANS_NODE                 Ans;
-  ANS_DEVICE               AnsDevice;
   CONST DSDT_DEVICE        *Devices[MAX_DEVICE_COUNT];
   UINTN                    DeviceCount;
 
@@ -316,11 +399,11 @@ AcpiPlatformEntryPoint (
   //
   DeviceCount = 0;
 
-  FindAnsNode (BootInfo, &Ans);
-  PrintAnsNode (&Ans);
-  if (Ans.Outcome == AnsNodeMade) {
-    DescribeAns (&Ans.Node, &AnsDevice);
-    Devices[DeviceCount++] = &AnsDevice.Dsdt;
+  FindAnsNode (BootInfo, &mAns);
+  PrintAnsNode (&mAns);
+  if (mAns.Outcome == AnsNodeMade) {
+    DescribeAns (&mAns.Node, &mAnsDevice);
+    Devices[DeviceCount++] = &mAnsDevice.Dsdt;
   }
 
   FindMtpNode (BootInfo, &mMtp);

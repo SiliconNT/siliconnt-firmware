@@ -22,7 +22,7 @@ STATIC CONST APPLE_ANS mM4Ans = {
     { 0x4c5cc0000ULL, 0x60000 },
     { 0x481600000ULL, 0x88000 },
     { 0x485c50000ULL, 0xc000 },
-    1018, 1006, TRUE
+    1018, 1006, TRUE, 9, 4
 };
 
 //
@@ -66,7 +66,7 @@ STATIC CONST APPLE_ANS mOtherExpected = {
     { 0x293cc0000ULL, 0x40000 },
     { 0x500400000ULL, 0x4000 },
     { 0x293c50000ULL, 0x10000 },
-    1613, 1072, FALSE
+    1613, 1072, FALSE, 3, 5
 };
 
 STATIC BOOLEAN SameAns(IN CONST APPLE_ANS *A, IN CONST APPLE_ANS *B)
@@ -74,7 +74,8 @@ STATIC BOOLEAN SameAns(IN CONST APPLE_ANS *A, IN CONST APPLE_ANS *B)
     return A->Nvme.Base == B->Nvme.Base && A->Nvme.Size == B->Nvme.Size &&
            A->Coprocessor.Base == B->Coprocessor.Base && A->Coprocessor.Size == B->Coprocessor.Size &&
            A->Sart.Base == B->Sart.Base && A->Sart.Size == B->Sart.Size &&
-           A->NvmeAic == B->NvmeAic && A->MailboxAic == B->MailboxAic && A->SecureBar == B->SecureBar;
+           A->NvmeAic == B->NvmeAic && A->MailboxAic == B->MailboxAic && A->SecureBar == B->SecureBar &&
+           A->NvmeEntry == B->NvmeEntry && A->NvmeLine == B->NvmeLine;
 }
 
 //
@@ -448,6 +449,7 @@ int main(void)
     Expected           = mM4Ans;
     Expected.Nvme.Base = 0x485cc0000ULL;
     Expected.SecureBar = FALSE;
+    Expected.NvmeEntry = 3;
     CheckM4With("M4 MacBook Pro without \"nvme-secure-bar\": the NVMe window is entry 3", &Ans, RETURN_SUCCESS, &Expected);
 
     Machine        = mM4MacBookProWithAns;

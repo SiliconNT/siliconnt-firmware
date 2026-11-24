@@ -26,7 +26,7 @@
              unmap invalidates the data cache over the memory the disk wrote
              (DC IVAC) before the data is handed on (SiliconNT findings/0063,
              conclusion 33); for a write MapOperationBusMasterRead, whose map
-             cleans the data cache over the buffer first. The completion is
+             writes the data cache over the buffer back first. The completion is
              polled with ans_isr() and ans_mbox_service().
   Flush      FlushBlocks() sends an NVMe flush of its namespace and waits for
              it. The media says WriteCaching when the controller has a volatile
@@ -92,8 +92,8 @@
 
 //
 // The first piece of a transfer must be 4-byte aligned (the PRP rule,
-// ans_core.h); DmaMap() of a buffer that is not aligned to a cache line bounces
-// it through an aligned one
+// ans_core.h). That is all a write needs, which DmaMap() never bounces; a read
+// into a buffer that is not aligned to a cache line it bounces through one that is.
 //
 #define ANS_DISK_IO_ALIGN  4
 

@@ -734,7 +734,8 @@ RETURN_STATUS AppleGetAns(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_ANS *Ans)
     // Registers. The NVMe window: start of entry 9 or 3, length of entry 3.
     //
     Found.SecureBar = dt_prop(Node, "nvme-secure-bar", NULL) != NULL;
-    Status = ReadArmIoReg(&Io, Node, Found.SecureBar ? 9 : 3, &Found.Nvme.Base, &Unused);
+    Found.NvmeEntry = Found.SecureBar ? 9 : 3;
+    Status = ReadArmIoReg(&Io, Node, Found.NvmeEntry, &Found.Nvme.Base, &Unused);
     if(!RETURN_ERROR(Status))
     {
         Status = ReadArmIoReg(&Io, Node, 3, &Unused, &Found.Nvme.Size);
@@ -776,6 +777,7 @@ RETURN_STATUS AppleGetAns(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_ANS *Ans)
     // Property values are aligned to 4 bytes only, hence the copies
     CopyMem(&Found.NvmeAic, Interrupts + NvmeIndex * sizeof(UINT32), sizeof(UINT32));
     CopyMem(&Found.MailboxAic, Interrupts + APPLE_ANS_MAILBOX_RECEIVE * sizeof(UINT32), sizeof(UINT32));
+    Found.NvmeLine = NvmeIndex;
 
     *Ans = Found;
     return RETURN_SUCCESS;
@@ -1016,7 +1018,7 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
 //
 // ========== SiliconNT: whole coprocessors ==========
 //
-// See AppleGetMtp() and AppleGetSmc() in AppleDTLib.h.
+// See AppleGetMtp(), AppleGetSmc() and AppleGetAnsDevice() in AppleDTLib.h.
 //
 
 #define SEGMENT_RANGE_SIZE  32      // an entry of "segment-ranges": the physical address first, 64 bits
@@ -1026,6 +1028,7 @@ typedef struct
 {
     CONST CHAR8 *Path;
     CONST CHAR8 *Block;
+    BOOLEAN     NoLinesNeeded;  // a node without "interrupts" is taken as one without lines
 } DEVICE_BLOCK;
 
 STATIC RETURN_STATUS ReadU64(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT UINT64 *Value)
@@ -1086,11 +1089,13 @@ STATIC BOOLEAN InPowerManager(IN CONST APPLE_BOOT_INFO *Info, IN CONST ARM_IO *I
     return FALSE;
 }
 
+// An entry of "reg" of size 0 is kept and marked; an SRAM of size 0 is not usable
 STATIC RETURN_STATUS AddRange(IN CONST APPLE_BOOT_INFO *Info, IN CONST ARM_IO *Io, IN OUT APPLE_DEVICE *Device, IN CONST CHAR8 *Block, IN UINT32 Entry, IN CONST APPLE_MMIO_RANGE *Range)
 {
     APPLE_DEVICE_RANGE *Added = &Device->Ranges[Device->RangeCount];
+    BOOLEAN            Empty  = Range->Size == 0 && Entry != APPLE_DEVICE_NO_ENTRY;
 
-    if(!UsableRange(Range))
+    if(!Empty && !UsableRange(Range))
     {
         return RETURN_INVALID_PARAMETER;
     }
@@ -1098,10 +1103,10 @@ STATIC RETURN_STATUS AddRange(IN CONST APPLE_BOOT_INFO *Info, IN CONST ARM_IO *I
     {
         return RETURN_UNSUPPORTED;
     }
-    Added->Block        = Block;
-    Added->Entry        = Entry;
-    Added->Range        = *Range;
-    Added->PowerManager = InPowerManager(Info, Io, Range);
+    Added->Block = Block;
+    Added->Entry = Entry;
+    Added->Range = *Range;
+    Added->Kind  = Empty ? AppleRangeEmpty : InPowerManager(Info, Io, Range) ? AppleRangePowerManager : AppleRangeOwn;
     Device->RangeCount++;
     return RETURN_SUCCESS;
 }
@@ -1147,7 +1152,7 @@ STATIC RETURN_STATUS AddLines(IN CONST DEVICE_BLOCK *Block, IN dt_node_t *Node, 
     Values = dt_prop(Node, "interrupts", &Length);
     if(Values == NULL)
     {
-        return RETURN_NOT_FOUND;
+        return Block->NoLinesNeeded ? RETURN_SUCCESS : RETURN_NOT_FOUND;
     }
     if(Length == 0 || Length % sizeof(UINT32) != 0)
     {
@@ -1330,6 +1335,23 @@ RETURN_STATUS AppleGetSmc(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Devi
         Device->SramStatus = AddRange(Info, &Io, Device, "smc-region", APPLE_DEVICE_NO_ENTRY, &Region);
     }
     return RETURN_SUCCESS;
+}
+
+RETURN_STATUS AppleGetAnsDevice(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Device)
+{
+    STATIC CONST DEVICE_BLOCK Blocks[] = {
+        { "/arm-io/ans", "ans" },
+        { "/arm-io/sart-ans", "sart-ans", TRUE },
+    };
+    ARM_IO                    Io;
+    RETURN_STATUS             Status;
+
+    Status = ReadDevice(Info, Blocks, ARRAY_SIZE(Blocks), &Io, Device);
+    if(!RETURN_ERROR(Status))
+    {
+        Device->SramStatus = RETURN_NOT_FOUND;
+    }
+    return Status;
 }
 
 RETURN_STATUS AppleGetMmioSpan(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size)

@@ -167,7 +167,7 @@ TakeResources (
   Count = 0;
   Fit   = TRUE;
   for (Index = 0; Index < Node->Device.RangeCount; Index++) {
-    if (Node->Device.Ranges[Index].PowerManager) {
+    if (Node->Device.Ranges[Index].Kind != AppleRangeOwn) {
       continue;
     }
 

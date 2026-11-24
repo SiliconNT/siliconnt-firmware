@@ -35,7 +35,8 @@ STATIC CONST CHAR8 *Dump(IN CONST APPLE_DEVICE *Device)
             Used += snprintf(Text + Used, sizeof(Text) - Used, "-%u", (unsigned)Range->Entry);
         }
         Used += snprintf(Text + Used, sizeof(Text) - Used, " %llx+%llx%s\n", (unsigned long long)Range->Range.Base,
-                         (unsigned long long)Range->Range.Size, Range->PowerManager ? " (power manager)" : "");
+                         (unsigned long long)Range->Range.Size,
+                         Range->Kind == AppleRangePowerManager ? " (power manager)" : Range->Kind == AppleRangeEmpty ? " (empty)" : "");
     }
     for(Index = 0; Index < Device->LineCount; Index++) {
         Used += snprintf(Text + Used, sizeof(Text) - Used, "%s-%u AIC %u\n", Device->Lines[Index].Block, (unsigned)Device->Lines[Index].Entry,
@@ -264,12 +265,16 @@ STATIC VOID CheckMtp(VOID)
     REFUSED("\"reg\" empty", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/mtp", "reg", EDIT_BYTES("mtp", "reg", ""));
     REFUSED("\"reg\" of one entry and a half", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/mtp", "reg",
             EDIT_WORDS("mtp", "reg", 0x94600000, 1, 0x88000, 0, 0x94050000, 1));
-    REFUSED("an entry of size 0", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/dart-mtp", "reg",
-            EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0, 0, 0, 0));
+    CHECK("an entry of size 0: kept and marked", AppleGetMtp,
+          M4_MTP_RANGES "dart-mtp-0 394800000+c000\n" "dart-mtp-1 200000000+0 (empty)\n" "dart-mtp-2 394810000+4000\n"
+          M4_DOCK_RANGES M4_MTP_SRAM M4_MTP_LINES M4_OTHER_LINES SRAM_FOUND,
+          EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0, 0, 0, 0, 0x94810000, 1, 0x4000, 0));
     REFUSED("an entry that wraps around", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/dockchannel-mtp", "reg",
             EDIT_WORDS("dockchannel-mtp", "reg", 0xfffff000, 0xffffffff, 0x1001, 0));
-    REFUSED("a shared entry of size 0", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/dart-mtp", "reg",
-            EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0x882a4000, 1, 0, 0));
+    CHECK("an entry of size 0 among the registers of the power manager: empty, not shared", AppleGetMtp,
+          M4_MTP_RANGES "dart-mtp-0 394800000+c000\n" "dart-mtp-1 3882a4000+0 (empty)\n"
+          M4_DOCK_RANGES M4_MTP_SRAM M4_MTP_LINES M4_OTHER_LINES SRAM_FOUND,
+          EDIT_WORDS("dart-mtp", "reg", 0x94800000, 1, 0xc000, 0, 0x882a4000, 1, 0, 0));
     REFUSED("\"interrupts\" empty", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/dart-mtp", "interrupts", EDIT_BYTES("dart-mtp", "interrupts", ""));
     REFUSED("\"interrupts\" of one and a half value", AppleGetMtp, RETURN_INVALID_PARAMETER, "/arm-io/mtp", "interrupts", EDIT_BYTES("mtp", "interrupts", "\1\2\3\4\5\6"));
 
@@ -320,7 +325,76 @@ STATIC VOID CheckSmc(VOID)
     REFUSED("no smc", AppleGetSmc, RETURN_NOT_FOUND, "/arm-io/smc", NULL, EDIT_NO_NODE("smc"));
     REFUSED("smc without \"reg\"", AppleGetSmc, RETURN_NOT_FOUND, "/arm-io/smc", "reg", EDIT_NO_PROPERTY("smc", "reg"));
     REFUSED("smc without \"interrupts\"", AppleGetSmc, RETURN_NOT_FOUND, "/arm-io/smc", "interrupts", EDIT_NO_PROPERTY("smc", "interrupts"));
-    REFUSED("smc with an entry of size 0", AppleGetSmc, RETURN_INVALID_PARAMETER, "/arm-io/smc", "reg", EDIT_WORDS("smc", "reg", 0x8c600000, 1, 0, 0));
+    CHECK("smc with one entry, of size 0: kept and marked", AppleGetSmc, "smc-0 38c600000+0 (empty)\n" "smc-region 38de00000+100000\n" M4_SMC_LINES SRAM_FOUND,
+          EDIT_WORDS("smc", "reg", 0x8c600000, 1, 0, 0));
+}
+
+//
+// The disk controller. Its nodes are the machine's TEST_ANS, which edits do not reach.
+//
+#define M4_ANS_RANGES   "ans-0 481600000+88000\n" "ans-1 481050000+4000\n" "ans-2 200000000+0 (empty)\n" "ans-3 485cc0000+60000\n" \
+                        "ans-4 483000000+1000000\n" "ans-5 485b90000+c000\n" "ans-6 485d47c00+4000\n" "ans-7 485d60000+8000\n" \
+                        "ans-8 485d70000+8000\n" "ans-9 4c5cc0000+10000\n" "ans-10 485c00000+4000\n" "ans-11 485c20000+4000\n" \
+                        "ans-12 485b00000+30000\n"
+#define M4_SART_RANGES  "sart-ans-0 485c50000+c000\n" "sart-ans-1 485d44000+4000\n" "sart-ans-2 485cc0000+4000\n"
+#define M4_ANS_LINES    "ans-0 AIC 1004\n" "ans-1 AIC 1003\n" "ans-2 AIC 1006\n" "ans-3 AIC 1005\n" "ans-4 AIC 1018\n"
+
+STATIC VOID CheckAnsWith(IN CONST CHAR8 *What, IN CONST TEST_ANS *Ans, IN CONST CHAR8 *Expected)
+{
+    TEST_MACHINE Machine = mM4MacBookProWhole;
+
+    Machine.Ans = Ans;
+    CheckMachine(What, &Machine, AppleGetAnsDevice, Expected);
+}
+
+STATIC VOID CheckAnsRefused(IN CONST CHAR8 *What, IN CONST TEST_ANS *Ans, IN RETURN_STATUS Expected, IN CONST CHAR8 *FailedNode, IN CONST CHAR8 *FailedProperty)
+{
+    TEST_MACHINE  Machine = mM4MacBookProWhole;
+    APPLE_DEVICE  Device;
+    RETURN_STATUS Status;
+
+    Machine.Ans = Ans;
+    BuildMachine(&Machine);
+    Status = AppleGetAnsDevice(BuiltTree(), &Device);
+    Expect(Status == Expected && Device.RangeCount == 0 && Device.LineCount == 0 && strcmp(Device.FailedNode, FailedNode) == 0 &&
+           (FailedProperty == NULL ? Device.FailedProperty == NULL : Device.FailedProperty != NULL && strcmp(Device.FailedProperty, FailedProperty) == 0), What);
+}
+
+STATIC VOID CheckAns(VOID)
+{
+    STATIC CONST UINT32 SartLines[] = { 7, 8 };
+    STATIC CONST UINT64 Wrapping[][2] = { { 0x281600000ULL, 0x88000 }, { 0xfffffffffffff000ULL, 0x1001 } };
+    STATIC CONST UINT64 Shared[][2] = { { 0x281600000ULL, 0x88000 }, { 0x1807cbfffULL, 1 } };
+    TEST_ANS            Ans;
+
+    Check("the disk controller of the M4 MacBook Pro", NULL, 0, AppleGetAnsDevice, M4_ANS_RANGES M4_SART_RANGES M4_ANS_LINES SRAM_NOT_FOUND);
+
+    Ans                      = mAnsOfM4MacBookPro;
+    Ans.SartInterrupts       = SartLines;
+    Ans.SartInterruptsLength = sizeof(SartLines);
+    CheckAnsWith("sart-ans with lines of its own", &Ans, M4_ANS_RANGES M4_SART_RANGES M4_ANS_LINES "sart-ans-0 AIC 7\n" "sart-ans-1 AIC 8\n" SRAM_NOT_FOUND);
+    Ans.SartInterruptsLength = 6;
+    CheckAnsRefused("sart-ans with one and a half line", &Ans, RETURN_INVALID_PARAMETER, "/arm-io/sart-ans", "interrupts");
+
+    Ans           = mAnsOfM4MacBookPro;
+    Ans.Reg       = Shared;
+    Ans.RegLength = sizeof(Shared);
+    CheckAnsWith("a range in the power manager", &Ans, "ans-0 481600000+88000\n" "ans-1 3807cbfff+1 (power manager)\n" M4_SART_RANGES M4_ANS_LINES SRAM_NOT_FOUND);
+    Ans.Reg       = Wrapping;
+    Ans.RegLength = sizeof(Wrapping);
+    CheckAnsRefused("ans with an entry that wraps around", &Ans, RETURN_INVALID_PARAMETER, "/arm-io/ans", "reg");
+    Ans.RegLength = sizeof(Wrapping) - 8;
+    CheckAnsRefused("ans with one entry and a half", &Ans, RETURN_INVALID_PARAMETER, "/arm-io/ans", "reg");
+
+    Ans      = mAnsOfM4MacBookPro;
+    Ans.Omit = OMIT_ANS;
+    CheckAnsRefused("no ans", &Ans, RETURN_NOT_FOUND, "/arm-io/ans", NULL);
+    Ans.Omit = OMIT_SART;
+    CheckAnsRefused("no sart-ans", &Ans, RETURN_NOT_FOUND, "/arm-io/sart-ans", NULL);
+    Ans.Omit = OMIT_ANS_INTERRUPTS;
+    CheckAnsRefused("ans without \"interrupts\"", &Ans, RETURN_NOT_FOUND, "/arm-io/ans", "interrupts");
+    Ans.Omit = OMIT_SART_REG;
+    CheckAnsRefused("sart-ans without \"reg\"", &Ans, RETURN_NOT_FOUND, "/arm-io/sart-ans", "reg");
 }
 
 //
@@ -342,6 +416,7 @@ int main(void)
 {
     CheckMtp();
     CheckSmc();
+    CheckAns();
     CheckNoArmIo();
     return Verdict();
 }

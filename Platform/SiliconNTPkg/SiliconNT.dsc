@@ -360,7 +360,7 @@
 
   # Disks: the RAM disk over the boot disk image the loader leaves in memory (the
   # "RAMDisk" entry of /chosen/memory-map in the Apple device tree), and the
-  # internal disk, read-only
+  # internal disk
   MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
   MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
   MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf

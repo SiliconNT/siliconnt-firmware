@@ -39,9 +39,10 @@ struct ans_env {
   ANS_ENV_REGION    Region[ANS_RGN_COUNT];
 
   //
-  // Set from ExitBootServices on: the memory map is final and nothing may be
-  // allocated or freed any more. Device memory the core gives back is left as
-  // it is; it is boot services data, which the operating system takes over.
+  // Set from ExitBootServices or ResetSystem() on. At ExitBootServices the memory
+  // map is final; at a reset the caller may be at any TPL: nothing may be
+  // allocated or freed any more. Device memory the core gives back is left as it
+  // is; it is boot services data, which the operating system takes over.
   //
   BOOLEAN           Exiting;
 

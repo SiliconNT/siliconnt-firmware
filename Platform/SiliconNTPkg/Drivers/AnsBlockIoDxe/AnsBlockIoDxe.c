@@ -29,9 +29,14 @@
              conclusion 33); for a write MapOperationBusMasterRead, whose map
              writes the data cache over the buffer back first. The completion is
              polled with ans_isr() and ans_mbox_service().
+             A request is done at TPL_NOTIFY, from its first command to the
+             end: what resets the machine from an event (the watchdog, the
+             terminal's key sequence) waits for it.
   Flush      FlushBlocks() sends an NVMe flush of its namespace and waits for
              it. The media says WriteCaching when the controller has a volatile
              write cache.
+  Reset      Reset() does nothing and succeeds; it fails when the controller is
+             not up any more.
   A command that does not complete
              When the time is up or the core stops talking to the coprocessor,
              the controller is brought down the normal way (ans_stop()) before
@@ -45,6 +50,11 @@
              this flush is what puts its writes on the disk. Nothing is
              allocated or freed there: the environment keeps the device memory
              (AnsEnv.h), and waits spin on the generic timer.
+  ResetSystem()
+             The same, from a reset notification (EFI_RESET_NOTIFICATION_PROTOCOL),
+             as MdeModulePkg's NvmExpressDxe has one. The notifications are only
+             called before ExitBootServices; after it the controller is the
+             operating system's.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -54,6 +64,7 @@
 #include <Guid/EventGroup.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+#include <Protocol/ResetNotification.h>
 
 #include <Library/AppleDTLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -132,6 +143,7 @@ struct ANS_DISK {
   EFI_EVENT             ExitBootServicesEvent;
   ANS_DISK_NAMESPACE    *Namespaces;
   UINTN                 NamespaceCount;
+  BOOLEAN               InRequest;    // between AnsDiskEnter() and AnsDiskLeave()
 
   //
   // The command in flight: set by AnsDiskDone()
@@ -159,6 +171,35 @@ STATIC CONST ANS_DISK_DEVICE_PATH  mAnsDiskDevicePath = {
 };
 
 STATIC ANS_DISK  mAnsDisk;
+
+/**
+  Around every request: one caller in the core at a time, and no event while there
+  is one. The TPL is TPL_NOTIFY, not TPL_CALLBACK, for the events that call
+  ResetSystem(): AnsDiskResetNotify() needs the core to itself.
+**/
+STATIC
+EFI_TPL
+AnsDiskEnter (
+  IN OUT ANS_DISK  *Disk
+  )
+{
+  EFI_TPL  OldTpl;
+
+  OldTpl          = gBS->RaiseTPL (TPL_NOTIFY);
+  Disk->InRequest = TRUE;
+  return OldTpl;
+}
+
+STATIC
+VOID
+AnsDiskLeave (
+  IN OUT ANS_DISK  *Disk,
+  IN     EFI_TPL   OldTpl
+  )
+{
+  Disk->InRequest = FALSE;
+  gBS->RestoreTPL (OldTpl);
+}
 
 /**
   Called from ans_isr() for the command that completed.
@@ -408,12 +449,9 @@ AnsDiskBlocks (
     return EFI_INVALID_PARAMETER;
   }
 
-  //
-  // One caller in the core at a time
-  //
-  OldTpl = gBS->RaiseTPL (TPL_CALLBACK);
+  OldTpl = AnsDiskEnter (Ns->Disk);
   Status = AnsDiskTransfer (Ns, Write, Lba, BufferSize, Buffer);
-  gBS->RestoreTPL (OldTpl);
+  AnsDiskLeave (Ns->Disk, OldTpl);
   return Status;
 }
 
@@ -485,9 +523,9 @@ AnsDiskFlushBlocks (
 
   Ns = ANS_DISK_NAMESPACE_FROM_BLOCK_IO (This);
 
-  OldTpl = gBS->RaiseTPL (TPL_CALLBACK);
+  OldTpl = AnsDiskEnter (Ns->Disk);
   Status = AnsDiskFlush (Ns->Disk, Ns->NamespaceId);
-  gBS->RestoreTPL (OldTpl);
+  AnsDiskLeave (Ns->Disk, OldTpl);
   return Status;
 }
 
@@ -499,13 +537,41 @@ AnsDiskReset (
   IN BOOLEAN                ExtendedVerification
   )
 {
-  return EFI_SUCCESS;
+  ANS_DISK_NAMESPACE  *Ns;
+
+  Ns = ANS_DISK_NAMESPACE_FROM_BLOCK_IO (This);
+  return ans_get_state (&Ns->Disk->Core) == ANS_READY ? EFI_SUCCESS : EFI_DEVICE_ERROR;
 }
 
 /**
-  ExitBootServices: flushes every namespace and brings the controller down for
-  the next owner. Allocates and frees nothing; the environment keeps the device
-  memory.
+  Flushes every namespace and brings the controller down for the next owner, at
+  once and for good. Allocates and frees nothing; the environment keeps the device
+  memory. Does nothing when it was done before.
+**/
+STATIC
+VOID
+AnsDiskShutDown (
+  IN OUT ANS_DISK     *Disk,
+  IN     CONST CHAR8  *Why
+  )
+{
+  UINTN  Index;
+
+  if (Disk->Env.Exiting) {
+    return;
+  }
+
+  Disk->Env.Exiting = TRUE;
+  DEBUG ((DEBUG_INFO, "AnsBlockIoDxe: %a, flushing the disk and bringing the disk controller down\n", Why));
+  for (Index = 0; Index < Disk->NamespaceCount; Index++) {
+    AnsDiskFlush (Disk, Disk->Namespaces[Index].NamespaceId);
+  }
+
+  ans_stop (&Disk->Core);
+}
+
+/**
+  ExitBootServices: at TPL_NOTIFY, after the last request.
 **/
 STATIC
 VOID
@@ -515,17 +581,37 @@ AnsDiskExitBootServices (
   IN VOID       *Context
   )
 {
-  ANS_DISK  *Disk;
-  UINTN     Index;
+  AnsDiskShutDown (Context, "ExitBootServices");
+}
 
-  Disk              = Context;
-  Disk->Env.Exiting = TRUE;
-  DEBUG ((DEBUG_INFO, "AnsBlockIoDxe: ExitBootServices, flushing the disk and bringing the disk controller down\n"));
-  for (Index = 0; Index < Disk->NamespaceCount; Index++) {
-    AnsDiskFlush (Disk, Disk->Namespaces[Index].NamespaceId);
+/**
+  ResetSystem() before ExitBootServices, called at any TPL. Nothing else runs until
+  this is done: a second reset from an event must not find the core half way.
+
+  A request cannot be under way, as it keeps TPL_NOTIFY and nothing above that
+  resets the machine. Should it be all the same, the core is not to be entered a
+  second time and the disk is left as it is.
+**/
+STATIC
+VOID
+EFIAPI
+AnsDiskResetNotify (
+  IN EFI_RESET_TYPE  ResetType,
+  IN EFI_STATUS      ResetStatus,
+  IN UINTN           DataSize,
+  IN VOID            *ResetData OPTIONAL
+  )
+{
+  EFI_TPL  OldTpl;
+
+  OldTpl = gBS->RaiseTPL (TPL_HIGH_LEVEL);
+  if (mAnsDisk.InRequest) {
+    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: ResetSystem in the middle of a request, the disk is not flushed\n"));
+  } else {
+    AnsDiskShutDown (&mAnsDisk, "ResetSystem");
   }
 
-  ans_stop (&Disk->Core);
+  gBS->RestoreTPL (OldTpl);
 }
 
 /**
@@ -768,9 +854,49 @@ AnsDiskForget (
 }
 
 /**
+  Has AnsDiskExitBootServices() and AnsDiskResetNotify() called, both or neither.
+**/
+STATIC
+EFI_STATUS
+AnsDiskWatch (
+  IN OUT ANS_DISK                         *Disk,
+  OUT    EFI_RESET_NOTIFICATION_PROTOCOL  **Reset
+  )
+{
+  EFI_STATUS  Status;
+
+  Status = gBS->LocateProtocol (&gEfiResetNotificationProtocolGuid, NULL, (VOID **)Reset);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: no EFI_RESET_NOTIFICATION_PROTOCOL: %r\n", Status));
+    return Status;
+  }
+
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_NOTIFY,
+                  AnsDiskExitBootServices,
+                  Disk,
+                  &gEfiEventExitBootServicesGuid,
+                  &Disk->ExitBootServicesEvent
+                  );
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot create the ExitBootServices event: %r\n", Status));
+    return Status;
+  }
+
+  Status = (*Reset)->RegisterResetNotify (*Reset, AnsDiskResetNotify);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot register the reset notification: %r\n", Status));
+    gBS->CloseEvent (Disk->ExitBootServicesEvent);
+  }
+
+  return Status;
+}
+
+/**
   Brings the controller up and publishes its namespaces: the flush and stop at
-  ExitBootServices first, then the protocols. Publishes nothing when any step
-  fails, and the controller is down again then.
+  ExitBootServices and at a reset first, then the protocols. Publishes nothing when
+  any step fails, and the controller is down again then.
 **/
 STATIC
 EFI_STATUS
@@ -779,9 +905,10 @@ AnsDiskPublish (
   IN OUT ANS_DISK               *Disk
   )
 {
-  EFI_STATUS          Status;
-  ANS_DISK_NAMESPACE  *Ns;
-  UINTN               Index;
+  EFI_STATUS                       Status;
+  ANS_DISK_NAMESPACE               *Ns;
+  UINTN                            Index;
+  EFI_RESET_NOTIFICATION_PROTOCOL  *Reset;
 
   ZeroMem (Disk, sizeof (*Disk));
 
@@ -796,16 +923,8 @@ AnsDiskPublish (
     return Status;
   }
 
-  Status = gBS->CreateEventEx (
-                  EVT_NOTIFY_SIGNAL,
-                  TPL_NOTIFY,
-                  AnsDiskExitBootServices,
-                  Disk,
-                  &gEfiEventExitBootServicesGuid,
-                  &Disk->ExitBootServicesEvent
-                  );
+  Status = AnsDiskWatch (Disk, &Reset);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot create the ExitBootServices event: %r\n", Status));
     AnsDiskForget (Disk);
     return Status;
   }
@@ -824,6 +943,7 @@ AnsDiskPublish (
       DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot install the protocols of namespace %u: %r\n", Ns->NamespaceId, Status));
       Ns->Handle = NULL;
       AnsDiskUnpublish (Disk);
+      Reset->UnregisterResetNotify (Reset, AnsDiskResetNotify);
       gBS->CloseEvent (Disk->ExitBootServicesEvent);
       AnsDiskForget (Disk);
       return Status;

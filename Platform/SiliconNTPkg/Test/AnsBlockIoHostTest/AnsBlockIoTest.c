@@ -15,12 +15,13 @@
   The block devices:
     - They come up on the M4's tree: one per namespace the core can use (the
       fake has the M4's three), each with the protocol and a device path that
-      is the same on every boot; the ExitBootServices event is there. A
-      namespace the core cannot use is left out.
+      is the same on every boot; the ExitBootServices event and the reset
+      notification are there. A namespace the core cannot use is left out.
     - Nothing is published when the controller does not come up, when the
-      event, the memory for the namespaces or the protocols of any of them
-      cannot be had (those installed are taken back), or when the tree has no
-      controller (then no register is touched and nothing allocated).
+      event, the reset notification, the memory for the namespaces or the
+      protocols of any of them cannot be had (those installed are taken back),
+      or when the tree has no controller (then no register is touched and
+      nothing allocated).
     - Reads: one block; reads that must be split; the last blocks; past the
       end; a length that is not whole blocks; a buffer that is not aligned;
       DmaMap() mapping less than asked; 512-byte blocks. The data must be what
@@ -41,6 +42,11 @@
       nothing after it.
     - ExitBootServices flushes every namespace, then brings the controller
       down, and nothing is allocated, freed, mapped or unmapped inside it.
+    - ResetSystem() does the same, whatever TPL it is called at; with a
+      controller that does not answer or has crashed; after the controller is
+      down; and from an event that comes at any point of a read, a write or a
+      flush, which then finishes first.
+    - Reset() fails once the controller is down or has crashed.
   The environment (AnsEnv.c):
     - Register accesses outside their region, or not aligned, are refused.
     - Device memory is aligned, zeroed, and refused when the device address is
@@ -111,6 +117,18 @@ STATIC struct fake  *mFake;
 EFI_GUID  gEfiBlockIoProtocolGuid       = EFI_BLOCK_IO_PROTOCOL_GUID;
 EFI_GUID  gEfiDevicePathProtocolGuid    = EFI_DEVICE_PATH_PROTOCOL_GUID;
 EFI_GUID  gEfiEventExitBootServicesGuid = EFI_EVENT_GROUP_EXIT_BOOT_SERVICES;
+
+EFI_GUID  gEfiResetNotificationProtocolGuid = EFI_RESET_NOTIFICATION_PROTOCOL_GUID;
+
+// Where an event that resets the machine may come in: below, with the boot services
+STATIC VOID
+MaybeResetEvent (
+  VOID
+  );
+
+// The TPL when the driver last did something of these: a register, a wait
+STATIC EFI_TPL  mTpl;
+STATIC EFI_TPL  mTplAtAccess;
 
 // ---------------------------------------------------------------------------
 // DebugLib: the log, kept for the checks
@@ -366,7 +384,9 @@ MicroSecondDelay (
   IN UINTN  MicroSeconds
   )
 {
-  mDelayed += MicroSeconds;
+  mDelayed    += MicroSeconds;
+  mTplAtAccess = mTpl;
+  MaybeResetEvent ();
   if (mFake != NULL) {
     fake_advance (mFake, (uint32_t)MicroSeconds);
     fake_tick (mFake);
@@ -398,6 +418,8 @@ FakeRegister (
   mMmio++;
   mLastMmioAddress = Address;
   mLastMmioWidth   = Width;
+  mTplAtAccess     = mTpl;
+  MaybeResetEvent ();
   if (mFake == NULL) {
     return FALSE;
   }
@@ -527,7 +549,6 @@ STATIC UINTN    mCallsInExit;       // DmaLib calls inside ExitBootServices
 STATIC UINTN    mUnmapInFlight;     // a mapping unmapped while the read was in flight
 STATIC UINTN    mFreeWhileMapped;
 STATIC BOOLEAN  mInExitBootServices;
-STATIC EFI_TPL  mTpl;
 STATIC EFI_TPL  mTplAtMap;
 
 //
@@ -779,6 +800,13 @@ STATIC BOOLEAN           mExitGroupRight;
 STATIC UINT8             mEventToken;
 
 //
+// The reset notification: the driver's, and what the firmware gives it to register
+//
+STATIC UINTN             mResetsRegistered;
+STATIC UINTN             mResetsUnregistered;
+STATIC EFI_RESET_SYSTEM  mResetNotify;
+
+//
 // What is installed, by handle; the first is namespace 1
 //
 #define MAX_HANDLES  8
@@ -795,9 +823,80 @@ STATIC EFI_DEVICE_PATH_PROTOCOL  *mDevicePath; // mDevicePaths[0]
 //
 // Knobs
 //
+STATIC BOOLEAN  mNoResetProtocol;
+STATIC BOOLEAN  mFailRegister;
 STATIC BOOLEAN  mFailCreateEvent;
 STATIC UINTN    mFailInstallAt;     // this install fails, from 1; 0: none
 
+//
+// Events that call ResetSystem(), at TPL_NOTIFY as the watchdog's and the terminal's
+// do. One comes in at the mResetEventAt-th register access or wait from now (0: none);
+// it runs at once, or when the TPL is below its own again.
+//
+STATIC UINTN    mResetEventAt;
+STATIC BOOLEAN  mResetNow;      // not from an event: at TPL_HIGH_LEVEL, at once
+STATIC BOOLEAN  mResetPending;
+STATIC UINTN    mResetsRun;
+
+//
+// ResetSystem() as ResetSystemRuntimeDxe does it before ExitBootServices
+//
+STATIC VOID
+ResetSystem (
+  IN EFI_TPL  Tpl
+  )
+{
+  EFI_TPL  Old;
+
+  if (mResetNotify == NULL) {
+    return;
+  }
+
+  Old                 = mTpl;
+  mTpl                = Tpl;
+  mInExitBootServices = TRUE;
+  mResetsRun++;
+  mResetNotify (EfiResetCold, EFI_SUCCESS, 0, NULL);
+  mInExitBootServices = FALSE;
+  if (mTpl != Tpl) {
+    printf ("      the reset notification leaves the TPL at %u, not %u\n", (unsigned)mTpl, (unsigned)Tpl);
+    mAssertions++;
+  }
+
+  mTpl = Old;
+}
+
+STATIC VOID
+RunResetEvent (
+  VOID
+  )
+{
+  if (mResetPending && (mTpl < TPL_NOTIFY)) {
+    mResetPending = FALSE;
+    ResetSystem (TPL_NOTIFY);
+  }
+}
+
+STATIC VOID
+MaybeResetEvent (
+  VOID
+  )
+{
+  if ((mResetEventAt == 0) || (--mResetEventAt != 0)) {
+    return;
+  }
+
+  if (mResetNow) {
+    ResetSystem (TPL_HIGH_LEVEL);
+  } else {
+    mResetPending = TRUE;
+    RunResetEvent ();
+  }
+}
+
+//
+// As the DXE core: the TPL is only raised to a higher one or the same
+//
 STATIC
 EFI_TPL
 EFIAPI
@@ -807,7 +906,12 @@ StubRaiseTpl (
 {
   EFI_TPL  Old;
 
-  Old  = mTpl;
+  Old = mTpl;
+  if (NewTpl < Old) {
+    printf ("      RaiseTPL from %u to %u\n", (unsigned)Old, (unsigned)NewTpl);
+    mAssertions++;
+  }
+
   mTpl = NewTpl;
   return Old;
 }
@@ -820,6 +924,61 @@ StubRestoreTpl (
   )
 {
   mTpl = OldTpl;
+  RunResetEvent ();
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+StubRegisterResetNotify (
+  IN EFI_RESET_NOTIFICATION_PROTOCOL  *This,
+  IN EFI_RESET_SYSTEM                 ResetFunction
+  )
+{
+  if (mFailRegister) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  mResetsRegistered++;
+  mResetNotify = ResetFunction;
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+StubUnregisterResetNotify (
+  IN EFI_RESET_NOTIFICATION_PROTOCOL  *This,
+  IN EFI_RESET_SYSTEM                 ResetFunction
+  )
+{
+  if (mResetNotify != ResetFunction) {
+    printf ("      a reset notification that is not registered is taken back\n");
+    return EFI_INVALID_PARAMETER;
+  }
+
+  mResetsUnregistered++;
+  mResetNotify = NULL;
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_RESET_NOTIFICATION_PROTOCOL  mResetProtocol = { StubRegisterResetNotify, StubUnregisterResetNotify };
+
+STATIC
+EFI_STATUS
+EFIAPI
+StubLocateProtocol (
+  IN  EFI_GUID  *Protocol,
+  IN  VOID      *Registration OPTIONAL,
+  OUT VOID      **Interface
+  )
+{
+  if (mNoResetProtocol || (memcmp (Protocol, &gEfiResetNotificationProtocolGuid, sizeof (EFI_GUID)) != 0)) {
+    return EFI_NOT_FOUND;
+  }
+
+  *Interface = &mResetProtocol;
+  return EFI_SUCCESS;
 }
 
 STATIC
@@ -946,6 +1105,7 @@ StubUninstallMultipleProtocolInterfaces (
 STATIC EFI_BOOT_SERVICES  mBootServices = {
   .RaiseTPL                           = StubRaiseTpl,
   .RestoreTPL                         = StubRestoreTpl,
+  .LocateProtocol                     = StubLocateProtocol,
   .CreateEventEx                      = StubCreateEventEx,
   .CloseEvent                         = StubCloseEvent,
   .InstallMultipleProtocolInterfaces  = StubInstallMultipleProtocolInterfaces,
@@ -987,6 +1147,7 @@ NewWorld (
   mInExitBootServices = FALSE;
   mTpl                = TPL_APPLICATION;
   mTplAtMap           = TPL_APPLICATION;
+  mTplAtAccess        = TPL_APPLICATION;
   mFailAlloc          = FALSE;
   mCommonBufferSkew   = 0;
   mShortenMaps        = FALSE;
@@ -1005,8 +1166,18 @@ NewWorld (
   ZeroMem (mDevicePaths, sizeof (mDevicePaths));
   mBlockIo         = NULL;
   mDevicePath      = NULL;
+  mNoResetProtocol = FALSE;
+  mFailRegister    = FALSE;
   mFailCreateEvent = FALSE;
   mFailInstallAt   = 0;
+
+  mResetsRegistered   = 0;
+  mResetsUnregistered = 0;
+  mResetNotify        = NULL;
+  mResetEventAt       = 0;
+  mResetNow           = FALSE;
+  mResetPending       = FALSE;
+  mResetsRun          = 0;
   mPoolAllocs      = 0;
   mPoolFrees       = 0;
   mFailPool        = FALSE;
@@ -1431,6 +1602,7 @@ TestStart (
     mEventsCreated == 1 && mExitType == EVT_NOTIFY_SIGNAL && mExitTpl == TPL_NOTIFY && mExitGroupRight && mExitContext == &mAnsDisk,
     "  with a notification for ExitBootServices"
     );
+  Expect (mResetsRegistered == 1 && mResetNotify != NULL, "  and one for ResetSystem()");
   Expect (mFake->cp == CP_RUNNING && mFake->iocq_made && mFake->iosq_made, "  the fake's coprocessor runs, the I/O queues are made");
   Expect (mAnsDisk.Core.config.ioq_registers && mAnsDisk.Core.config.sart_version == SART_VERSION, "  with nvme-secure-bar and the SART version of the tree");
   Expect (MediaOk (mBlockIos[0], mFake->nsze, TRUE), "  namespace 1: its blocks, writable, a write cache, fixed, buffers aligned to 4 bytes");
@@ -1527,12 +1699,27 @@ TestPublishFails (
   Expect (Boot (&mM4MacBookProWithAns) == EFI_OUT_OF_RESOURCES && mInstalls == 0, "no ExitBootServices event: not published");
   Expect (DownNormally (), "  the controller is brought down, its memory given back");
   Expect (mPoolAllocs == 1 && mPoolFrees == 1 && mAnsDisk.Namespaces == NULL, "  the namespaces are given back");
+  Expect (mResetsRegistered == 0, "  no reset notification is left behind");
   CheckClean ("no event");
+
+  NewWorld ();
+  mNoResetProtocol = TRUE;
+  Expect (Boot (&mM4MacBookProWithAns) == EFI_NOT_FOUND && mInstalls == 0 && mEventsCreated == 0, "no reset notification protocol: not published");
+  Expect (DownNormally () && mPoolFrees == 1, "  the controller is brought down, its memory given back");
+  CheckClean ("no reset notification protocol");
+
+  NewWorld ();
+  mFailRegister = TRUE;
+  Expect (Boot (&mM4MacBookProWithAns) == EFI_OUT_OF_RESOURCES && mInstalls == 0, "the reset notification cannot be registered: not published");
+  Expect (mEventsCreated == 1 && mEventsClosed == 1, "  the ExitBootServices event is closed again");
+  Expect (DownNormally () && mPoolFrees == 1, "  the controller is brought down, its memory given back");
+  CheckClean ("no reset notification");
 
   NewWorld ();
   mFailInstallAt = 1;
   Expect (Boot (&mM4MacBookProWithAns) == EFI_OUT_OF_RESOURCES && mInstalls == 0 && mUninstalls == 0, "the protocols of namespace 1 cannot be installed: not published");
   Expect (mEventsCreated == 1 && mEventsClosed == 1, "  the ExitBootServices event is closed again");
+  Expect (mResetsRegistered == 1 && mResetsUnregistered == 1, "  the reset notification is taken back");
   Expect (DownNormally () && mPoolFrees == 1, "  the controller is brought down, its memory given back");
   CheckClean ("no protocols");
 
@@ -1540,7 +1727,7 @@ TestPublishFails (
   mFailInstallAt = 3;
   Expect (Boot (&mM4MacBookProWithAns) == EFI_OUT_OF_RESOURCES, "the protocols of namespace 3 cannot be installed: not published");
   Expect (mInstalls == 2 && mUninstalls == 2 && mLive == 0, "  those of 1 and 2 are taken back");
-  Expect (mEventsClosed == 1 && DownNormally () && mPoolFrees == 1, "  the event is closed, the controller brought down");
+  Expect (mEventsClosed == 1 && mResetsUnregistered == 1 && DownNormally () && mPoolFrees == 1, "  the event is closed, the reset notification taken back, the controller brought down");
   CheckClean ("no protocols for namespace 3");
 }
 
@@ -1568,7 +1755,7 @@ TestReads (
   Expect (Read (0, SIZE_4KB, Buffer) == EFI_SUCCESS && DataOk (Buffer, 0, SIZE_4KB, 4096), "one block at 0");
   Expect (mWmb > 0 && mRmb > 0, "  the core goes through the environment's barriers");
   Expect (IoReads () == 1 && mMaps == 1 && mUnmaps == 1 && mReadMaps == 0, "  one command, its buffer mapped once for the device to write and unmapped");
-  Expect (mTplAtMap == TPL_CALLBACK && mTpl == TPL_APPLICATION, "  at TPL_CALLBACK, and back after");
+  Expect (mTplAtMap == TPL_NOTIFY && mTplAtAccess == TPL_NOTIFY && mTpl == TPL_APPLICATION, "  at TPL_NOTIFY, and back after");
   Expect (Buffer[SIZE_4KB] == 0x5a, "  nothing written past the buffer");
 
   Bytes = (3 * BLOCKS_PER_READ + 2) * SIZE_4KB;
@@ -1614,7 +1801,8 @@ TestReads (
   Expect (IoReads () - Reads == 1 && fake_last_cmd (mFake, 1, 0x02)->nsid == 3, "  a read of namespace 3");
   Expect (mBlockIos[2]->ReadBlocks (mBlockIos[2], 0, 0x8000, SIZE_4KB, Buffer) == EFI_INVALID_PARAMETER, "  one past it: invalid parameter");
 
-  Expect (mBlockIo->Reset (mBlockIo, TRUE) == EFI_SUCCESS, "reset does nothing and succeeds");
+  Reads = IoReads ();
+  Expect (mBlockIo->Reset (mBlockIo, TRUE) == EFI_SUCCESS && mBlockIo->Reset (mBlockIo, FALSE) == EFI_SUCCESS && IoReads () == Reads, "Reset() does nothing and succeeds");
 
   CheckClean ("reads");
   free (Buffer);
@@ -1686,6 +1874,7 @@ TestReadErrors (
     Maps = mMaps;
     Expect (Read (5, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR && mMaps == Maps, "  later reads fail at once, nothing mapped");
     Expect (mBlockIo->FlushBlocks (mBlockIo) == EFI_DEVICE_ERROR, "  so do flushes");
+    Expect (mBlockIo->Reset (mBlockIo, FALSE) == EFI_DEVICE_ERROR && mBlockIos[2]->Reset (mBlockIos[2], TRUE) == EFI_DEVICE_ERROR, "  so does Reset(), of every namespace");
     CheckClean ("read that never completes");
 
     ExitBootServices ();
@@ -1700,6 +1889,7 @@ TestReadErrors (
     Before            = mDelayed;
     Expect (Read (5, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR, "a coprocessor that crashes during a read: device error");
     Expect (mDelayed - Before < ANS_DISK_TIMEOUT_US && ans_get_state (&mAnsDisk.Core) == ANS_CRASHED, "  at once, not after the timeout");
+    Expect (mBlockIo->Reset (mBlockIo, FALSE) == EFI_DEVICE_ERROR, "  Reset() fails");
     Expect (mUnmaps == mMaps && fake_live_env_blocks (mFake) == 0, "  the buffer is unmapped, the device memory given back");
     CheckClean ("crash during a read");
   }
@@ -1734,7 +1924,7 @@ TestWrites (
   Pattern (Buffer, SIZE_4KB, 1);
   Expect (Write (0, SIZE_4KB, Buffer) == EFI_SUCCESS && OnDisk (1, 0, Buffer, SIZE_4KB), "one block at 0: it is on the disk");
   Expect (IoCommands (0x01) == 1 && mReadMaps == 1 && mMaps == 1 && mUnmaps == 1, "  one command, its buffer mapped for the device to read and unmapped");
-  Expect (mTplAtMap == TPL_CALLBACK && mTpl == TPL_APPLICATION, "  at TPL_CALLBACK, and back after");
+  Expect (mTplAtMap == TPL_NOTIFY && mTplAtAccess == TPL_NOTIFY && mTpl == TPL_APPLICATION, "  at TPL_NOTIFY, and back after");
   Expect (fake_last_cmd (mFake, 1, 0x01)->nsid == 1 && (fake_last_cmd (mFake, 1, 0x01)->cdw12 >> 30) == 0, "  to namespace 1, without FUA");
   Expect (Read (0, SIZE_4KB, Check) == EFI_SUCCESS && memcmp (Check, Buffer, SIZE_4KB) == 0, "  read back the same");
 
@@ -1967,7 +2157,7 @@ TestFlushes (
   if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "flushes: the controller comes up")) {
     Flushes = mFake->flushes;
     Expect (mBlockIo->FlushBlocks (mBlockIo) == EFI_SUCCESS && mFake->flushes == Flushes + 1, "a flush reaches the controller");
-    Expect (fake_last_cmd (mFake, 1, 0x00)->nsid == 1 && mTpl == TPL_APPLICATION, "  for namespace 1, and the TPL is back");
+    Expect (fake_last_cmd (mFake, 1, 0x00)->nsid == 1 && mTplAtAccess == TPL_NOTIFY && mTpl == TPL_APPLICATION, "  for namespace 1, at TPL_NOTIFY, and the TPL is back");
     Expect (mBlockIos[2]->FlushBlocks (mBlockIos[2]) == EFI_SUCCESS && fake_last_cmd (mFake, 1, 0x00)->nsid == 3, "a flush of namespace 3 is for namespace 3");
 
     mFake->ns_blocks[2] = 0;    // the controller answers Invalid Namespace
@@ -1994,17 +2184,37 @@ TestFlushes (
   }
 }
 
+//
+// How many namespaces were flushed from 1 on, in order
+//
+STATIC UINT32
+FlushedInOrder (
+  VOID
+  )
+{
+  CONST struct fake_cmd_record  *Cmd;
+  UINT32                        Index;
+  UINT32                        Found;
+
+  Found = 0;
+  for (Index = 0; Index < mFake->ncmds; Index++) {
+    Cmd = &mFake->cmds[Index];
+    if ((Cmd->queue == 1) && (Cmd->opcode == 0x00) && (Cmd->nsid == Found + 1)) {
+      Found++;
+    }
+  }
+
+  return Found;
+}
+
 STATIC VOID
 TestExitBootServices (
   VOID
   )
 {
-  UINT8                         *Buffer;
-  UINTN                         Maps;
-  UINT32                        Flushes;
-  UINT32                        Index;
-  UINT32                        Found;
-  CONST struct fake_cmd_record  *Cmd;
+  UINT8   *Buffer;
+  UINTN   Maps;
+  UINT32  Flushes;
 
   NewWorld ();
   if (!Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "ExitBootServices: the controller comes up")) {
@@ -2020,15 +2230,7 @@ TestExitBootServices (
   ExitBootServices ();
   Expect (ans_get_state (&mAnsDisk.Core) == ANS_OFF && mFake->cp == CP_OFF && mFake->shutdown_done, "ExitBootServices: the controller is brought down cleanly");
 
-  Found = 0;
-  for (Index = 0; Index < mFake->ncmds; Index++) {
-    Cmd = &mFake->cmds[Index];
-    if ((Cmd->queue == 1) && (Cmd->opcode == 0x00) && (Cmd->nsid == Found + 1)) {
-      Found++;
-    }
-  }
-
-  Expect (mFake->flushes - Flushes == M4_NAMESPACES && Found == M4_NAMESPACES, "  each of the three namespaces flushed first, in order");
+  Expect (mFake->flushes - Flushes == M4_NAMESPACES && FlushedInOrder () == M4_NAMESPACES, "  each of the three namespaces flushed first, in order");
   Expect (mCallsInExit == 0, "  nothing allocated, freed, mapped or unmapped inside it");
   Expect (fake_live_env_blocks (mFake) > 0, "  the device memory is left to the operating system");
   Expect (
@@ -2040,7 +2242,216 @@ TestExitBootServices (
   Maps = mMaps;
   Expect (Read (0, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR && mMaps == Maps, "a read after it fails, nothing mapped");
   Expect (Write (0, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR && mMaps == Maps, "so does a write");
+
+  // Another driver's notification for ExitBootServices may still reset the machine
+  Flushes   = mFake->flushes;
+  mLogLines = 0;
+  ResetSystem (TPL_NOTIFY);
+  Expect (mFake->flushes == Flushes && mLogLines == 0 && mCallsInExit == 0, "ResetSystem() after it does nothing");
   CheckClean ("ExitBootServices");
+  free (Buffer);
+}
+
+//
+// The controller was brought down the normal way, as in DownNormally(), but its
+// device memory was not given back: allocations are over
+//
+STATIC BOOLEAN
+DownForReset (
+  VOID
+  )
+{
+  return ans_get_state (&mAnsDisk.Core) == ANS_OFF && mFake->cp == CP_OFF && !mFake->wedged && mFake->shutdown_done &&
+         fake_live_env_blocks (mFake) > 0 && mCallsInExit == 0;
+}
+
+STATIC VOID
+TestReset (
+  VOID
+  )
+{
+  STATIC CONST EFI_TPL  Tpls[] = { TPL_APPLICATION, TPL_CALLBACK, TPL_NOTIFY, TPL_HIGH_LEVEL };
+  UINT8                 *Buffer;
+  UINTN                 Maps;
+  UINT32                Flushes;
+  UINTN                 Index;
+  UINT64                Before;
+
+  Buffer = NewBuffer (SIZE_64KB);
+  for (Index = 0; Index < ARRAY_SIZE (Tpls); Index++) {
+    NewWorld ();
+    snprintf (mWhat, sizeof (mWhat), "ResetSystem() at TPL %u: the controller comes up", (unsigned)Tpls[Index]);
+    if (!Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, mWhat)) {
+      continue;
+    }
+
+    Pattern (Buffer, SIZE_4KB, 9);
+    Expect (Write (5, SIZE_4KB, Buffer) == EFI_SUCCESS, "  a write before it");
+    Flushes = mFake->flushes;
+    ResetSystem (Tpls[Index]);
+    Expect (DownForReset (), "  the controller is brought down the normal way, nothing allocated, freed, mapped or unmapped");
+    Expect (mFake->flushes - Flushes == M4_NAMESPACES && FlushedInOrder () == M4_NAMESPACES, "  each of the three namespaces flushed first, in order");
+    Expect (mTplAtAccess == TPL_HIGH_LEVEL && mTpl == TPL_APPLICATION, "  with nothing else running");
+    Expect (Logged ("AnsBlockIoDxe: ResetSystem, flushing the disk and bringing the disk controller down"), "  it says what it does");
+    Expect (OnDisk (1, 5, Buffer, SIZE_4KB), "  what was written is on the disk");
+
+    // Should the reset not happen: the disk stays off
+    Maps = mMaps;
+    Expect (Read (0, SIZE_4KB, Buffer + SIZE_4KB) == EFI_DEVICE_ERROR && Write (0, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR && mMaps == Maps, "  reads and writes after it fail, nothing mapped");
+    Expect (mBlockIo->FlushBlocks (mBlockIo) == EFI_DEVICE_ERROR && mBlockIo->Reset (mBlockIo, FALSE) == EFI_DEVICE_ERROR, "  so do flushes and Reset()");
+    Flushes   = mFake->flushes;
+    mLogLines = 0;
+    ResetSystem (Tpls[Index]);
+    ExitBootServices ();
+    Expect (mFake->flushes == Flushes && mLogLines == 0 && DownForReset (), "  another ResetSystem() and ExitBootServices do nothing");
+    CheckClean ("ResetSystem()");
+  }
+
+  // The watchdog fires while a reset is under way
+  NewWorld ();
+  if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "a reset inside a reset: the controller comes up")) {
+    mResetEventAt = 10;
+    ResetSystem (TPL_APPLICATION);
+    Expect (mResetsRun == 2 && !mResetPending, "a reset that comes inside a reset runs after it");
+    Expect (DownForReset () && FlushedInOrder () == M4_NAMESPACES && mFake->flushes == M4_NAMESPACES, "  the namespaces are flushed once, the controller brought down");
+    CheckClean ("reset inside a reset");
+  }
+
+  NewWorld ();
+  if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "a reset with a controller that does not answer: it comes up")) {
+    mFake->hang_io = true;
+    Before         = mDelayed;
+    ResetSystem (TPL_NOTIFY);
+    Expect (
+      mDelayed - Before >= ANS_DISK_TIMEOUT_US && mDelayed - Before < 2 * ANS_DISK_TIMEOUT_US && Logged ("AnsBlockIoDxe: flush not done in 5000000 us, bringing the controller down"),
+      "a reset with a controller that does not answer: 5 s for the first flush, none for the others"
+      );
+    Expect (DownForReset (), "  the controller is brought down the normal way");
+    CheckClean ("reset, controller that does not answer");
+  }
+
+  NewWorld ();
+  if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "a reset with a coprocessor that crashes: the controller comes up")) {
+    mFake->crash_now = true;
+    mFake->hang_io   = true;
+    Before           = mDelayed;
+    ResetSystem (TPL_APPLICATION);
+    Expect (mDelayed - Before < ANS_DISK_TIMEOUT_US && ans_get_state (&mAnsDisk.Core) == ANS_CRASHED && mCallsInExit == 0, "a reset with a coprocessor that crashes: not held up");
+    Expect (mBlockIo->Reset (mBlockIo, FALSE) == EFI_DEVICE_ERROR, "  Reset() fails");
+    CheckClean ("reset, coprocessor that crashes");
+  }
+
+  NewWorld ();
+  if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "a reset after the controller was brought down: it comes up")) {
+    mFake->hang_reads = true;
+    Expect (Read (5, SIZE_4KB, Buffer) == EFI_DEVICE_ERROR, "a read that never completes");
+    Before = mDelayed;
+    Maps   = mFrees;
+    ResetSystem (TPL_APPLICATION);
+    Expect (mDelayed == Before && mFrees == Maps && DownNormally (), "  ResetSystem() after it changes nothing");
+    CheckClean ("reset, controller down");
+  }
+
+  free (Buffer);
+}
+
+//
+// A request of these, and whether it did what it was asked
+//
+typedef enum {
+  ResetInRead,
+  ResetInWrite,
+  ResetInFlush,
+  ResetInRequests
+} RESET_IN;
+
+STATIC CONST CHAR8 *CONST  mResetInNames[ResetInRequests] = { "read", "write", "flush" };
+
+STATIC BOOLEAN
+RequestForReset (
+  IN RESET_IN  Request,
+  IN UINT8     *Buffer
+  )
+{
+  switch (Request) {
+    case ResetInRead:
+      return Read (12, 2 * SIZE_64KB, Buffer) == EFI_SUCCESS && DataOk (Buffer, 12, 2 * SIZE_64KB, 4096);
+    case ResetInWrite:
+      Pattern (Buffer, 2 * SIZE_64KB, 3);
+      return Write (12, 2 * SIZE_64KB, Buffer) == EFI_SUCCESS && OnDisk (1, 12, Buffer, 2 * SIZE_64KB);
+    case ResetInFlush:
+      return mBlockIo->FlushBlocks (mBlockIo) == EFI_SUCCESS;
+    case ResetInRequests:
+      break;
+  }
+
+  return FALSE;
+}
+
+//
+// A reset from an event, at every register access and wait of a request in turn. The
+// request finishes as if nothing were, then the disk is flushed and shut down.
+//
+STATIC VOID
+TestResetInRequests (
+  VOID
+  )
+{
+  UINT8     *Buffer;
+  RESET_IN  Request;
+  UINTN     At;
+  UINTN     Bad;
+  BOOLEAN   Came;
+
+  Buffer = NewBuffer (2 * SIZE_64KB);
+  for (Request = 0; Request < ResetInRequests; Request++) {
+    Bad  = 0;
+    Came = TRUE;
+    for (At = 1; Came && (At < 1000); At++) {
+      NewWorld ();
+      mFake->mdts = WRITE_TEST_MDTS;    // two commands
+      if (Boot (&mM4MacBookProWithAns) != EFI_SUCCESS) {
+        Bad++;
+        continue;
+      }
+
+      mResetEventAt = At;
+      if (!RequestForReset (Request, Buffer)) {
+        Bad++;
+      }
+
+      Came          = mResetEventAt == 0;
+      mResetEventAt = 0;
+      if (!Came) {
+        break;
+      }
+
+      if ((mResetsRun != 1) || mResetPending || !DownForReset () || (mMaps != mUnmaps) || (mAssertions != 0) || (mFake->violations != 0) || (mUnmapInFlight != 0) ||
+          Logged ("in the middle of a request"))
+      {
+        Bad++;
+      }
+    }
+
+    snprintf (mWhat, sizeof (mWhat), "a reset from an event at each of %u points of a %s: the %s finishes, then the disk is shut down", (unsigned)(At - 1), mResetInNames[Request], mResetInNames[Request]);
+    Expect (Bad == 0 && !Came && (At > 3), mWhat);
+
+    //
+    // From above TPL_NOTIFY, where nothing in this firmware resets the machine: the
+    // core is left alone
+    //
+    NewWorld ();
+    mFake->mdts = WRITE_TEST_MDTS;
+    if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "a reset from above TPL_NOTIFY: the controller comes up")) {
+      mResetEventAt = 2;
+      mResetNow     = TRUE;
+      snprintf (mWhat, sizeof (mWhat), "a reset from above TPL_NOTIFY in a %s: the %s finishes, the controller stays up", mResetInNames[Request], mResetInNames[Request]);
+      Expect (RequestForReset (Request, Buffer) && (mResetsRun == 1) && (ans_get_state (&mAnsDisk.Core) == ANS_READY), mWhat);
+      Expect (Logged ("AnsBlockIoDxe: ResetSystem in the middle of a request, the disk is not flushed"), "  and says so");
+      CheckClean ("reset from above TPL_NOTIFY");
+    }
+  }
+
   free (Buffer);
 }
 
@@ -2068,5 +2479,7 @@ main (
   TestWriteErrors ();
   TestFlushes ();
   TestExitBootServices ();
+  TestReset ();
+  TestResetInRequests ();
   return Verdict ();
 }

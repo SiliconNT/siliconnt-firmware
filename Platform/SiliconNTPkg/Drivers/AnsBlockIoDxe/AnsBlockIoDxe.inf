@@ -59,9 +59,10 @@
 [Protocols]
   gEfiBlockIoProtocolGuid                       ## PRODUCES
   gEfiDevicePathProtocolGuid                    ## PRODUCES
+  gEfiResetNotificationProtocolGuid             ## CONSUMES
 
 [Guids]
   gEfiEventExitBootServicesGuid                 ## CONSUMES ## Event
 
 [Depex]
-  TRUE
+  gEfiResetNotificationProtocolGuid

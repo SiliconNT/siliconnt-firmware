@@ -26,6 +26,9 @@
       DmaMap() mapping less than asked; 512-byte blocks. The data must be what
       the fake's disk holds, and every mapping must be unmapped after the
       controller is done with it.
+    - The sizes of the commands: MDTS of 8 KiB to 4 MiB and none; a transfer that
+      is larger is split; buffers aligned to a page, to a cache line and to
+      neither.
     - Writes, the same cases; what was written is read back, through the
       driver and on the fake's disk, also after the next boot; writes to
       another namespace stay there.
@@ -66,9 +69,19 @@
 #define SART_VERSION  3
 
 //
-// Blocks per read or write the driver hands to the controller, with 4 KiB blocks
+// The most the M4's controller takes in one command, MDTS 8, and in 4 KiB blocks:
+// what the fake has unless a test says otherwise. Writes are tested with MDTS 4,
+// 64 KiB: the fake keeps only FAKE_WBLOCKS written blocks.
 //
-#define BLOCKS_PER_READ  (ANS_DISK_MAX_TRANSFER / SIZE_4KB)
+#define M4_MAX_TRANSFER     SIZE_1MB
+#define BLOCKS_PER_READ     (M4_MAX_TRANSFER / SIZE_4KB)
+#define WRITE_TEST_MDTS     4
+#define BLOCKS_PER_WRITE    (SIZE_64KB / SIZE_4KB)
+
+//
+// What the cache maintenance of NonCoherentDmaLib works in (DmaBufferAlignment)
+//
+#define DMA_ALIGNMENT  128
 
 //
 // The M4's namespaces (R47) as the fake has them: 2 and 3 are small
@@ -476,8 +489,13 @@ MmioWrite64 (
 // at DmaUnmap() and freed: the data reaches the caller only through the unmap,
 // as with the real library, which invalidates the cache lines there. A mapping
 // for the device to read from is a block of its own too, the buffer copied into
-// it at DmaMap(), as the real library cleans the cache lines there: what the
+// it at DmaMap(), as the real library writes the cache lines back there: what the
 // buffer holds after the map does not reach the disk.
+//
+// The device address lies in its page where the real library would have it: where
+// the caller's buffer lies, which the device reaches itself, except for a read into
+// a buffer not aligned to DMA_ALIGNMENT, start or length: that goes through a buffer
+// of the library's, aligned to DMA_ALIGNMENT and no more.
 // ---------------------------------------------------------------------------
 
 typedef struct {
@@ -488,6 +506,7 @@ typedef struct {
   VOID                 *Host;         // the caller's address
   VOID                 *Bounce;       // a mapping: what the device writes
   UINT64               Device;
+  UINTN                Offset;        // a mapping: of the device address in the block
   UINTN                Bytes;
   UINTN                Pages;
 } DMA_RECORD;
@@ -501,6 +520,8 @@ STATIC UINTN    mAllocs;
 STATIC UINTN    mFrees;
 STATIC UINTN    mMaps;              // of callers' buffers, either way
 STATIC UINTN    mReadMaps;          // of them for the device to read from (writes)
+STATIC UINTN    mBounces;           // of them through a buffer of the library's
+STATIC UINTN    mLargestMap;        // bytes
 STATIC UINTN    mUnmaps;
 STATIC UINTN    mCallsInExit;       // DmaLib calls inside ExitBootServices
 STATIC UINTN    mUnmapInFlight;     // a mapping unmapped while the read was in flight
@@ -642,23 +663,30 @@ DmaMap (
     *NumberOfBytes = *NumberOfBytes / 2 + 100;
   }
 
-  if (!fake_mem_alloc (mFake, *NumberOfBytes, false, &Va, &Dva)) {
+  Record              = NewDmaRecord ();
+  Record->DeviceReads = Operation == MapOperationBusMasterRead;
+  Record->Offset      = (UINTN)HostAddress & EFI_PAGE_MASK;
+  if (!Record->DeviceReads && ((((UINTN)HostAddress | *NumberOfBytes) & (DMA_ALIGNMENT - 1)) != 0)) {
+    Record->Offset = DMA_ALIGNMENT;
+    mBounces++;
+  }
+
+  if (!fake_mem_alloc (mFake, Record->Offset + *NumberOfBytes, false, &Va, &Dva)) {
     return EFI_OUT_OF_RESOURCES;
   }
 
-  Record              = NewDmaRecord ();
-  Record->Live        = TRUE;
-  Record->DeviceReads = Operation == MapOperationBusMasterRead;
-  Record->Host        = HostAddress;
-  Record->Bounce      = Va;
-  Record->Device      = Dva;
-  Record->Bytes       = *NumberOfBytes;
+  Record->Live   = TRUE;
+  Record->Host   = HostAddress;
+  Record->Bounce = (UINT8 *)Va + Record->Offset;
+  Record->Device = Dva;
+  Record->Bytes  = *NumberOfBytes;
+  mLargestMap    = MAX (mLargestMap, Record->Bytes);
   if (Record->DeviceReads) {
-    memcpy (Va, HostAddress, *NumberOfBytes);
+    memcpy (Record->Bounce, HostAddress, *NumberOfBytes);
     mReadMaps++;
   }
 
-  *DeviceAddress = Dva;
+  *DeviceAddress = Dva + Record->Offset;
   *Mapping       = Record;
   mTplAtMap      = mTpl;
   mMaps++;
@@ -950,6 +978,8 @@ NewWorld (
   mFrees              = 0;
   mMaps               = 0;
   mReadMaps           = 0;
+  mBounces            = 0;
+  mLargestMap         = 0;
   mUnmaps             = 0;
   mCallsInExit        = 0;
   mUnmapInFlight      = 0;
@@ -1410,7 +1440,8 @@ TestStart (
     Expect (PathIs (mDevicePaths[Index], (UINT8)(Index + 1)), mWhat);
   }
 
-  Expect (Logged ("AnsBlockIoDxe: internal disk: 3 namespaces, a volatile write cache"), "  the log says what it found");
+  Expect (mAnsDisk.Core.config.max_transfer == 0 && mAnsDisk.Core.config.steps == ANS_START_PLAIN, "  as much per command as the controller takes, brought up the plain way");
+  Expect (Logged ("AnsBlockIoDxe: internal disk: 3 namespaces, a volatile write cache, 0x100000 bytes per command"), "  the log says what it found");
   Expect (Logged ("AnsBlockIoDxe: namespace 2: 768 blocks of 4096 bytes"), "  and each namespace");
   CheckClean ("first boot");
 
@@ -1473,12 +1504,6 @@ TestStartFails (
   Expect (fake_live_env_blocks (mFake) == 0, "  its memory is given back");
   Expect (Logged ("AnsBlockIoDxe: no internal disk: the controller did not come up"), "  the log says why");
   CheckClean ("silent coprocessor");
-
-  NewWorld ();
-  mFake->mdts = 5;    // 128 KiB per command
-  Expect (Boot (&mM4MacBookProWithAns) == EFI_DEVICE_ERROR && mInstalls == 0, "a controller that takes less than 252 KiB a command: not published");
-  Expect (mFake->cp == CP_OFF && fake_live_env_blocks (mFake) == 0, "  brought down again, its memory given back");
-  CheckClean ("small MDTS");
 
   NewWorld ();
   mFailAlloc = TRUE;
@@ -1548,7 +1573,7 @@ TestReads (
 
   Bytes = (3 * BLOCKS_PER_READ + 2) * SIZE_4KB;
   Reads = IoReads ();
-  Expect (Read (12345, Bytes, Buffer) == EFI_SUCCESS && DataOk (Buffer, 12345, Bytes, 4096), "3 x 63 + 2 blocks at 12345");
+  Expect (Read (12345, Bytes, Buffer) == EFI_SUCCESS && DataOk (Buffer, 12345, Bytes, 4096), "3 x 256 + 2 blocks at 12345");
   Expect (IoReads () - Reads == 4 && mMaps == 5 && mUnmaps == 5, "  four commands, each mapped and unmapped");
   Expect (mFake->cmds[mFake->ncmds - 1].cdw10 == 12345 + 3 * BLOCKS_PER_READ, "  the last of them at the right block");
   Expect (Buffer[Bytes] == 0x5a, "  nothing written past the buffer");
@@ -1569,7 +1594,10 @@ TestReads (
   Expect (Read (0, 0, Buffer) == EFI_SUCCESS, "0 bytes: success");
   Expect (IoReads () == Reads && mMaps == Maps, "  none of these reached the controller or mapped memory");
 
+  mBounces = 0;
   Expect (Read (7, 3 * SIZE_4KB, Buffer + 4) == EFI_SUCCESS && DataOk (Buffer + 4, 7, 3 * SIZE_4KB, 4096), "a buffer aligned to 4 bytes but not to a page");
+  Expect (mBounces == 1, "  which the library bounces: it is not aligned to a cache line");
+  Expect (Read (7, 3 * SIZE_4KB, Buffer + 256) == EFI_SUCCESS && DataOk (Buffer + 256, 7, 3 * SIZE_4KB, 4096) && mBounces == 1, "a buffer aligned to a cache line but not to a page: not bounced");
 
   mShortenMaps = TRUE;
   Reads        = IoReads ();
@@ -1608,11 +1636,13 @@ TestReadsSmallBlocks (
     return;
   }
 
-  Buffer = NewBuffer (SIZE_1MB);
+  Buffer = NewBuffer (SIZE_2MB);
   Bytes  = 1000 * 512;
   Reads  = IoReads ();
   Expect (Read (3000, Bytes, Buffer) == EFI_SUCCESS && DataOk (Buffer, 3000, Bytes, 512), "1000 blocks of 512 bytes");
-  Expect (IoReads () - Reads == 2, "  two commands of at most 504 blocks");
+  Expect (IoReads () - Reads == 1, "  one command");
+  Reads = IoReads ();
+  Expect (Read (1, 3000 * 512, Buffer) == EFI_SUCCESS && DataOk (Buffer, 1, 3000 * 512, 512) && IoReads () - Reads == 2, "3000 blocks: two commands of at most 2048");
   Expect (Read (4095, 512, Buffer) == EFI_SUCCESS && DataOk (Buffer, 4095, 512, 512), "the last block");
   Expect (Read (4095, 1024, Buffer) == EFI_INVALID_PARAMETER, "two blocks across the end: invalid parameter");
   Expect (Read (0, 4096 + 256, Buffer) == EFI_BAD_BUFFER_SIZE, "half a block more: bad buffer size");
@@ -1694,6 +1724,7 @@ TestWrites (
   Check  = NewBuffer (SIZE_1MB);
 
   NewWorld ();
+  mFake->mdts = WRITE_TEST_MDTS;
   if (!Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "writes: the controller comes up")) {
     return;
   }
@@ -1707,12 +1738,12 @@ TestWrites (
   Expect (fake_last_cmd (mFake, 1, 0x01)->nsid == 1 && (fake_last_cmd (mFake, 1, 0x01)->cdw12 >> 30) == 0, "  to namespace 1, without FUA");
   Expect (Read (0, SIZE_4KB, Check) == EFI_SUCCESS && memcmp (Check, Buffer, SIZE_4KB) == 0, "  read back the same");
 
-  Bytes = (2 * BLOCKS_PER_READ + 2) * SIZE_4KB;
+  Bytes = (2 * BLOCKS_PER_WRITE + 2) * SIZE_4KB;
   Pattern (Buffer, Bytes, 2);
   Writes = IoCommands (0x01);
-  Expect (Write (1000, Bytes, Buffer) == EFI_SUCCESS && OnDisk (1, 1000, Buffer, Bytes), "2 x 63 + 2 blocks at 1000: on the disk");
+  Expect (Write (1000, Bytes, Buffer) == EFI_SUCCESS && OnDisk (1, 1000, Buffer, Bytes), "2 x 16 + 2 blocks at 1000: on the disk");
   Expect (IoCommands (0x01) - Writes == 3 && mMaps == mUnmaps, "  three commands, each mapped and unmapped");
-  Expect (fake_last_cmd (mFake, 1, 0x01)->cdw10 == 1000 + 2 * BLOCKS_PER_READ && fake_last_cmd (mFake, 1, 0x01)->cdw12 == 1, "  the last of them 2 blocks at the right block");
+  Expect (fake_last_cmd (mFake, 1, 0x01)->cdw10 == 1000 + 2 * BLOCKS_PER_WRITE && fake_last_cmd (mFake, 1, 0x01)->cdw12 == 1, "  the last of them 2 blocks at the right block");
   Expect (Read (1000, Bytes, Check) == EFI_SUCCESS && memcmp (Check, Buffer, Bytes) == 0, "  read back the same");
 
   Pattern (Buffer, 2 * SIZE_4KB, 3);
@@ -1735,6 +1766,8 @@ TestWrites (
 
   Pattern (Buffer, 3 * SIZE_4KB + 4, 5);
   Expect (Write (7, 3 * SIZE_4KB, Buffer + 4) == EFI_SUCCESS && OnDisk (1, 7, Buffer + 4, 3 * SIZE_4KB), "a buffer aligned to 4 bytes but not to a page");
+  Expect (Write (7, 3 * SIZE_4KB, Buffer + 4 + SIZE_4KB - 8) == EFI_SUCCESS && OnDisk (1, 7, Buffer + SIZE_4KB - 4, 3 * SIZE_4KB), "  and one that starts 4 bytes before the end of a page");
+  Expect (mBounces == 0, "  the library does not bounce writes");
 
   mShortenMaps = TRUE;
   Writes       = IoCommands (0x01);
@@ -1765,7 +1798,7 @@ TestWrites (
   memcpy (mFake->wblocks, Disk, sizeof (mFake->wblocks));
   free (Disk);
   if (Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "the next boot: the controller comes up")) {
-    Bytes = (2 * BLOCKS_PER_READ + 2) * SIZE_4KB;
+    Bytes = (2 * BLOCKS_PER_WRITE + 2) * SIZE_4KB;
     Pattern (Check, Bytes, 2);
     Pattern (Check, 16 * SIZE_4KB, 6);
     Expect (Read (1000, Bytes, Buffer) == EFI_SUCCESS && memcmp (Buffer, Check, Bytes) == 0, "  the blocks written at 1000 read back the same");
@@ -1779,6 +1812,106 @@ TestWrites (
 
   free (Buffer);
   free (Check);
+}
+
+//
+// How large the commands are: what the controller takes, at most what the core can
+// describe
+//
+typedef struct {
+  UINT8          Mdts;         // a power of two of 4 KiB; 0: no limit
+  UINT32         MaxTransfer;
+  CONST CHAR8    *What;
+} MDTS_CASE;
+
+STATIC VOID
+TestTransferSizes (
+  VOID
+  )
+{
+  STATIC CONST MDTS_CASE  Cases[] = {
+    { 1,  SIZE_8KB,   "MDTS 8 KiB"                                                  },
+    { 4,  SIZE_64KB,  "MDTS 64 KiB"                                                 },
+    { 5,  SIZE_128KB, "MDTS 128 KiB, less than the Windows driver's 252 KiB"        },
+    { 8,  SIZE_1MB,   "MDTS 1 MiB, the M4's"                                        },
+    { 9,  SIZE_2MB,   "MDTS 2 MiB"                                                  },
+    { 10, SIZE_2MB,   "MDTS 4 MiB, more than the core can describe: 2 MiB"          },
+    { 0,  SIZE_2MB,   "no MDTS: 2 MiB"                                              },
+  };
+  UINT8   *Buffer;
+  UINTN   Case;
+  UINTN   Skew;
+  UINTN   Bytes;
+  UINTN   WriteBytes;
+  UINT32  Reads;
+  UINT32  Writes;
+  UINT32  Blocks;
+
+  Buffer = NewBuffer (SIZE_8MB);
+  for (Case = 0; Case < ARRAY_SIZE (Cases); Case++) {
+    NewWorld ();
+    mFake->mdts = Cases[Case].Mdts;
+    snprintf (mWhat, sizeof (mWhat), "%s: the controller comes up, with that much per command", Cases[Case].What);
+    if (!Expect (
+           Boot (&mM4MacBookProWithAns) == EFI_SUCCESS && mInstalls == M4_NAMESPACES &&
+           ans_get_info (&mAnsDisk.Core)->max_transfer == Cases[Case].MaxTransfer,
+           mWhat
+           ))
+    {
+      continue;
+    }
+
+    Blocks = Cases[Case].MaxTransfer / SIZE_4KB;
+
+    //
+    // Exactly one command's worth, one block more, two and a half: into a buffer
+    // aligned to a page, one aligned to a cache line, one aligned to 4 bytes
+    //
+    for (Skew = 0; Skew < 3; Skew++) {
+      CONST UINTN  Start = Skew == 0 ? 0 : Skew == 1 ? SIZE_4KB - DMA_ALIGNMENT : 12;
+
+      Bytes = Cases[Case].MaxTransfer;
+      Reads = IoReads ();
+      snprintf (mWhat, sizeof (mWhat), "  a read of all of it into a buffer 0x%x into a page: one command", (unsigned)Start);
+      Expect (
+        Read (5, Bytes, Buffer + Start) == EFI_SUCCESS && DataOk (Buffer + Start, 5, Bytes, 4096) && IoReads () - Reads == 1 &&
+        fake_last_cmd (mFake, 1, 0x02)->cdw12 == Blocks - 1,
+        mWhat
+        );
+      Reads = IoReads ();
+      Expect (
+        Read (6, Bytes + SIZE_4KB, Buffer + Start) == EFI_SUCCESS && DataOk (Buffer + Start, 6, Bytes + SIZE_4KB, 4096) && IoReads () - Reads == 2 &&
+        fake_last_cmd (mFake, 1, 0x02)->cdw10 == 6 + Blocks && fake_last_cmd (mFake, 1, 0x02)->cdw12 == 0,
+        "  one block more: two commands, the second of one block"
+        );
+      Reads  = IoReads ();
+      Bytes += Bytes + Bytes / 2;
+      Expect (Read (7, Bytes, Buffer + Start) == EFI_SUCCESS && DataOk (Buffer + Start, 7, Bytes, 4096) && IoReads () - Reads == 3, "  two and a half times as much: three commands");
+    }
+
+    Expect (mLargestMap == Cases[Case].MaxTransfer && mBounces == 6, "  no mapping is larger; only the buffer not aligned to a cache line is bounced");
+
+    //
+    // Writes, as many blocks as the fake keeps
+    //
+    WriteBytes = FAKE_WBLOCKS * SIZE_4KB;
+    for (Skew = 0; Skew < 2; Skew++) {
+      CONST UINTN  Start = Skew == 0 ? 0 : SIZE_4KB - 4;
+
+      Pattern (Buffer, Start + WriteBytes, (UINT8)(20 + Skew));
+      Writes = IoCommands (0x01);
+      snprintf (mWhat, sizeof (mWhat), "  a write of 160 blocks from a buffer 0x%x into a page, in commands that large", (unsigned)Start);
+      Expect (
+        Write (3000, WriteBytes, Buffer + Start) == EFI_SUCCESS && OnDisk (1, 3000, Buffer + Start, WriteBytes) &&
+        IoCommands (0x01) - Writes == (FAKE_WBLOCKS + Blocks - 1) / Blocks,
+        mWhat
+        );
+    }
+
+    CheckClean (Cases[Case].What);
+  }
+
+  free (Buffer);
 }
 
 STATIC VOID
@@ -1931,6 +2064,7 @@ main (
   TestReadsSmallBlocks ();
   TestReadErrors ();
   TestWrites ();
+  TestTransferSizes ();
   TestWriteErrors ();
   TestFlushes ();
   TestExitBootServices ();

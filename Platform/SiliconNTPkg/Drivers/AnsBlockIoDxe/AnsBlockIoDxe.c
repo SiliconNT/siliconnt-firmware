@@ -20,8 +20,9 @@
              (metadata, end-to-end protection, an odd block size) is left out
              and the log says so.
   Reads and writes
-             Split into commands of at most ANS_DISK_MAX_TRANSFER bytes, one at
-             a time. Each goes through DmaMap() and DmaUnmap() of
+             Split into commands as large as the controller takes (its MDTS, at
+             most what the core can describe, 2 MiB: ans_info.max_transfer),
+             one at a time. Each goes through DmaMap() and DmaUnmap() of
              NonCoherentDmaLib: for a read MapOperationBusMasterWrite, whose
              unmap invalidates the data cache over the memory the disk wrote
              (DC IVAC) before the data is handed on (SiliconNT findings/0063,
@@ -65,13 +66,11 @@
 #include "AnsEnv.h"
 
 //
-// The largest read or write handed to the controller: what the Windows driver
-// takes (siliconnt-drivers ans/adapter.h, ANS_MAX_TRANSFER_BYTES; findings/0071
-// conclusion 19), so the firmware comes up on every controller the Windows
-// driver comes up on. The core refuses to start a controller whose MDTS is
-// smaller. The M4's takes 1 MiB (findings/0072).
+// max_transfer 0 in the configuration, ans_info.max_transfer
 //
-#define ANS_DISK_MAX_TRANSFER  (63 * SIZE_4KB)
+#if ANS_CORE_API_VERSION < 3
+  #error "the core of siliconnt-drivers is too old for this driver"
+#endif
 
 //
 // One command at a time, always with the same tag
@@ -238,7 +237,7 @@ AnsDiskWait (
 
 /**
   One read or write handed to the controller: at most Bytes bytes at Lba, a
-  whole number of blocks and at most ANS_DISK_MAX_TRANSFER. *Done is how many
+  whole number of blocks and at most what the controller takes. *Done is how many
   bytes were moved: Bytes, or fewer when DmaMap() maps only part of the buffer.
 
   @retval EFI_SUCCESS       *Done bytes were moved.
@@ -346,7 +345,7 @@ AnsDiskTransfer (
     return EFI_DEVICE_ERROR;
   }
 
-  MaxBytes = ANS_DISK_MAX_TRANSFER / Ns->Media.BlockSize * Ns->Media.BlockSize;
+  MaxBytes = ans_get_info (&Ns->Disk->Core)->max_transfer / Ns->Media.BlockSize * Ns->Media.BlockSize;
   while (BufferSize > 0) {
     Status = AnsDiskTransferOnce (Ns, Write, Lba, MIN (BufferSize, MaxBytes), Buffer, &Done);
     if (EFI_ERROR (Status)) {
@@ -584,7 +583,8 @@ AnsDiskStart (
   Config.ioq_registers = Ans.SecureBar;
   Config.sart_version  = SartVersion;
   Config.io_depth      = ANS_DISK_IO_DEPTH;
-  Config.max_transfer  = ANS_DISK_MAX_TRANSFER;
+  Config.max_transfer  = 0;   // as much as the controller takes
+  Config.steps         = ANS_START_PLAIN;
 
   DEBUG ((
     DEBUG_INFO,
@@ -608,7 +608,13 @@ AnsDiskStart (
   }
 
   Info = ans_get_info (&Disk->Core);
-  DEBUG ((DEBUG_INFO, "AnsBlockIoDxe: internal disk: %u namespaces, %a write cache\n", Info->nn, (Info->vwc & 1) != 0 ? "a volatile" : "no volatile"));
+  DEBUG ((
+    DEBUG_INFO,
+    "AnsBlockIoDxe: internal disk: %u namespaces, %a write cache, 0x%x bytes per command\n",
+    Info->nn,
+    (Info->vwc & 1) != 0 ? "a volatile" : "no volatile",
+    Info->max_transfer
+    ));
   return EFI_SUCCESS;
 }
 

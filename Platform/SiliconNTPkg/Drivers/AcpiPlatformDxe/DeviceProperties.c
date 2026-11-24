@@ -374,6 +374,21 @@ ReadValue (
       CopyMem (&Property->Integer, TargetValue, sizeof (UINT32));
       return Copied;
 
+    case PropertyNodeName:
+      if (Length != sizeof (UINT32)) {
+        return SkippedValue;
+      }
+
+      Target = FindPhandle (Tree, Value);
+      if (Target == NULL) {
+        return SkippedReference;
+      }
+
+      Property->Kind        = DsdtString;
+      Property->Strings     = ReadString (Target, "name");
+      Property->StringCount = 1;
+      return Property->Strings != NULL ? Copied : SkippedReference;
+
     case PropertyChildren:    // not a value of the tree: ReadChildren()
       break;
   }

@@ -10,9 +10,16 @@
   these come first and keep their meaning; the rest follows in the order of the tree.
   "memory-names" and "interrupt-names" in _DSD name everything, in the order of _CRS.
 
+  _DSD also holds every property of the two nodes and of iop-ans-nub that describes
+  hardware (DeviceProperties.h), after the four the driver goes by. Two of these four,
+  "nvme-secure-bar" and "sart-version", are properties of the tree under keys of their
+  own; they are not there a second time as "ans/nvme-secure-bar" and
+  "sart-ans/sart-version".
+
   Every byte is listed once: of a range that overlaps ranges that come before it only
   what they do not hold is listed, under the same name. An entry of "reg" of size 0
-  and a range the power manager has registers in are left out.
+  and a range the power manager has registers in are left out. So is a property whose
+  value does not fit; it does not prevent the node.
 
   The node is made only when all of it can be described. Without the device, without
   the version of its SART, without its register in the power manager, with a "reg" or
@@ -54,7 +61,7 @@
   The internal disk controller as the DSDT describes it: its register ranges and GIC
   interrupt numbers (GSIVs), in the order of _CRS. Gsiv[N] is of Lines[N]. Its _DSD
   holds the names of both, "nvme-secure-bar" when SecureBar is set, then
-  "sart-version" with SartVersion.
+  "sart-version" with SartVersion, then the properties of the tree.
 **/
 typedef struct {
   APPLE_DEVICE_RANGE    Ranges[ANS_MAX_RANGES];
@@ -99,8 +106,8 @@ FindAnsNode (
   );
 
 //
-// The node as the DSDT takes it. Dsdt points into the rest and into the DSDT_ANS, so
-// the structure must not be copied.
+// The node as the DSDT takes it. Dsdt points into the rest, into the DSDT_ANS and into
+// the tree, so the structure must not be copied.
 //
 typedef struct {
   APPLE_MMIO_RANGE     Memory[ANS_MAX_RANGES];
@@ -108,8 +115,12 @@ typedef struct {
   DSDT_DEVICE          Dsdt;        // ANS0
 } ANS_DEVICE;
 
+//
+// Tree: where the properties come from
+//
 VOID
 DescribeAns (
+  IN  dt_node_t       *Tree,
   IN  CONST DSDT_ANS  *Ans,
   OUT ANS_DEVICE      *Device
   );

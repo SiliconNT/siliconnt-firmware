@@ -9,6 +9,62 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 
+//
+// The properties that describe hardware, in the order they have in the _DSD. Left
+// out, as SiliconNT docs/findings/0095, conclusion 4, has it: what is in _CRS ("reg",
+// "interrupts"), what only has a meaning inside the tree ("name", "AAPL,phandle",
+// "device_type", "role", "interrupt-parent"), the memory iBoot gave the coprocessor's
+// firmware ("region-base", "region-size", "segment-names", "segment-ranges", "uuid"),
+// and "nvme-secure-bar" and "sart-version", which DescribeAns() adds.
+//
+STATIC CONST PROPERTY_ROW  mAnsRows[] = {
+  { "compatible",                      PropertyStrings  },
+  { "iop-version",                     PropertyInteger  },
+  { "iommu-parent",                    PropertyNodeName },   // the SART: it has no streams
+  { "clock-gates",                     PropertyList     },
+  { "clock-ids",                       PropertyList     },
+  { "power-gates",                     PropertyList     },
+  { "ignore-gating",                   PropertyPresent  },
+  { "nvme-interrupt-idx",              PropertyInteger  },
+  { "nvme-queue-entries",              PropertyInteger  },
+  { "nvme-linear-sq",                  PropertyPresent  },
+  { "nvme-num-sl",                     PropertyInteger  },
+  { "namespaces",                      PropertyWords    },
+  { "nand-debug",                      PropertyWords    },
+  { "msp-bfh-params",                  PropertyWords    },
+  { "tunable-table-bundle",            PropertyString   },
+  { "afc-aiu-ans-dual-tunables",       PropertyList     },
+  { "command-accelerator-tunables",    PropertyList     },
+  { "storage-lane-common-tunables",    PropertyList     },
+  { "ccu-security-interrupt-tunables", PropertyList     },
+};
+
+STATIC CONST PROPERTY_ROW  mAnsNubRows[] = {
+  { "compatible",                PropertyStrings },
+  { "pre-loaded",                PropertyInteger },
+  { "running",                   PropertyInteger },
+  { "power-managed",             PropertyInteger },
+  { "shutdown-sleep",            PropertyPresent },
+  { "quiesced",                  PropertyPresent },
+  { "continuous-time",           PropertyPresent },
+  { "no-hibernate-sleep",        PropertyPresent },
+  { "cold-boot-after-hibernate", PropertyPresent },
+  { "crashlog-non-fatal",        PropertyPresent },
+};
+
+STATIC CONST PROPERTY_ROW  mSartRows[] = {
+  { "compatible",            PropertyStrings },
+  { "sart-power-managed",    PropertyPresent },
+  { "sart-power-reg-offset", PropertyInteger },
+  { "power-canary-offset",   PropertyInteger },
+};
+
+STATIC CONST PROPERTY_NODE  mAnsProperties[] = {
+  { "/arm-io/ans",             NULL, mAnsRows,    ARRAY_SIZE (mAnsRows)    },
+  { "/arm-io/ans/iop-ans-nub", NULL, mAnsNubRows, ARRAY_SIZE (mAnsNubRows) },
+  { "/arm-io/sart-ans",        NULL, mSartRows,   ARRAY_SIZE (mSartRows)   },
+};
+
 STATIC
 BOOLEAN
 AddRangePiece (
@@ -222,6 +278,7 @@ AddInteger (
 
 VOID
 DescribeAns (
+  IN  dt_node_t       *Tree,
   IN  CONST DSDT_ANS  *Ans,
   OUT ANS_DEVICE      *Device
   )
@@ -259,6 +316,7 @@ DescribeAns (
   }
 
   AddInteger (Properties, "sart-version", Ans->SartVersion);
+  CopyProperties (Tree, mAnsProperties, ARRAY_SIZE (mAnsProperties), Properties);
 
   Device->Dsdt.Name          = "ANS0";
   Device->Dsdt.Hid           = DSDT_ANS_HID;

@@ -130,7 +130,7 @@ STATIC UINTN BuildWhole(IN CONST TEST_MACHINE *Machine, OUT APPLE_CPU *Cpus, OUT
     FindAnsNode(BuiltTree(), &Ans);
     FindNodes(BuiltTree());
     if(Ans.Outcome == AnsNodeMade) {
-        DescribeAns(&Ans.Node, &AnsDevice);
+        DescribeAns(BuiltTree()->DeviceTree, &Ans.Node, &AnsDevice);
         Devices[Count++] = &AnsDevice.Dsdt;
     }
     if(mMtp.Outcome == CoprocessorNodeMade) {
@@ -187,7 +187,7 @@ STATIC VOID CheckNodeCase(IN CONST NODE_CASE *Case)
         Used += snprintf(Asl + Used, sizeof(Asl) - Used, "    Device (CPU%u) { Name (_HID, \"ACPI0007\") Name (_UID, %u) }\n", (unsigned)Cpus[Index].Number, (unsigned)Cpus[Index].Number);
     }
     if(Machine.Ans != NULL && Machine.AicToGic != NULL) {
-        Used += WriteAnsAsl(Asl + Used, sizeof(Asl) - Used, &mM4Node);
+        Used += WriteAnsAsl(Asl + Used, sizeof(Asl) - Used, &mM4Node, AnsProperties(Machine.Ans));
     }
     if(Case->MtpOutcome == CoprocessorNodeMade) {
         Ok = EditAsl(mMtpAsl, Case->Mtp, Case->MtpCount, Asl, &Used, sizeof(Asl)) && Ok;
@@ -873,7 +873,8 @@ STATIC VOID CheckPartsThatDoNotFit(VOID)
 //
 // A whole device tree, the one iBoot handed over on a machine, not cut down; and the
 // ASL of the two nodes that was made from it by other means. Neither is in this
-// repository. The table of interrupt numbers is put in as the loader does it.
+// repository; the ASL of the disk controller's node is (AnsNode.asl). The table of
+// interrupt numbers is put in as the loader does it.
 //
 STATIC VOID CheckRealTree(IN CONST CHAR8 *TreeFile, IN CONST CHAR8 *AslFile)
 {
@@ -888,8 +889,9 @@ STATIC VOID CheckRealTree(IN CONST CHAR8 *TreeFile, IN CONST CHAR8 *AslFile)
     UINT64             Entry[2] = { (UINT64)(UINTN)mGuestMemory, 8 + 4 * ARRAY_SIZE(mAicToGicOfM4MacBookPro) };
     UINT32             *Table   = (UINT32 *)mGuestMemory;
     UINT8              *Reserved;
+    STATIC ANS_DEVICE  AnsDevice;
     ANS_NODE           Ans;
-    CONST DSDT_DEVICE  *Devices[2] = { &mMtp.Dsdt, &mSmc.Dsdt };
+    CONST DSDT_DEVICE  *Devices[3] = { &AnsDevice.Dsdt, &mMtp.Dsdt, &mSmc.Dsdt };
 
     File     = fopen(TreeFile, "rb");
     TreeSize = File != NULL ? fread(Tree, 1, sizeof(Tree), File) : 0;
@@ -914,20 +916,23 @@ STATIC VOID CheckRealTree(IN CONST CHAR8 *TreeFile, IN CONST CHAR8 *AslFile)
 
     FindAnsNode(&Info, &Ans);
     Expect(Ans.Outcome == AnsNodeMade && SameNode(&Ans.Node, &mM4Node), "whole tree: the disk controller as in the M4's tree of the tests");
+    DescribeAns(Info.DeviceTree, &Ans.Node, &AnsDevice);
+    Expect(AnsDevice.Properties.SkippedCount == 0 && AnsDevice.Dsdt.PropertyCount == 31, "whole tree: 31 properties of the disk controller, none skipped");
     FindNodes(&Info);
     if(!Expect(mMtp.Outcome == CoprocessorNodeMade && mSmc.Outcome == CoprocessorNodeMade && mMtp.Properties.SkippedCount == 0 && mSmc.Properties.SkippedCount == 0 &&
                mMtp.Dsdt.PropertyCount == 48 && mSmc.Dsdt.PropertyCount == 46, "whole tree: both nodes, 48 and 46 properties, none skipped")) {
         return;
     }
     memset(mTable, 0xa5, sizeof(mTable));
-    Size = DsdtSize(NULL, 0, Devices, 2);
-    if(!Expect(Size < sizeof(mTable) && DsdtBuild(0x8132, CREATOR_REVISION, NULL, 0, Devices, 2, mTable) == RETURN_SUCCESS && mTable[Size] == 0xa5, "whole tree: the DSDT is built")) {
+    Size = DsdtSize(NULL, 0, Devices, 3);
+    if(!Expect(Size < sizeof(mTable) && DsdtBuild(0x8132, CREATOR_REVISION, NULL, 0, Devices, 3, mTable) == RETURN_SUCCESS && mTable[Size] == 0xa5, "whole tree: the DSDT is built")) {
         return;
     }
     printf("ok    whole tree: %u bytes of DSDT\n", (unsigned)Size);
     WriteOutput("whole-tree", "aml", mTable, Size);
 
     Used    = snprintf(Asl, sizeof(Asl), "DefinitionBlock (\"\", \"DSDT\", 2, \"Apple \", \"APPLEEFI\", 0x8132) {\n  Scope (\\_SB) {\n");
+    Used   += ReadStatic("../AnsNode.asl", (UINT8 *)Asl + Used, sizeof(Asl) - Used);
     File    = fopen(AslFile, "rb");
     AslSize = File != NULL ? fread(Asl + Used, 1, sizeof(Asl) - Used - 16, File) : 0;
     if(File != NULL) {

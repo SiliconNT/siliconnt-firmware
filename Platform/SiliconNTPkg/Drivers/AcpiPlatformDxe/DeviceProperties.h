@@ -27,6 +27,7 @@ typedef enum {
   PropertyFunction,   // a phandle and one or more times 4 bytes: a package, the name of the node the
                       // phandle is of, then the integers
   PropertyStream,     // "iommu-parent", the phandle of a mapper: "iommu-stream", its "reg", an integer
+  PropertyNodeName,   // a phandle: the name of the node it is of, a string
   PropertyChildren    // not a property of the tree: a package of the names of the node's children;
                       // nothing without children
 } PROPERTY_TYPE;

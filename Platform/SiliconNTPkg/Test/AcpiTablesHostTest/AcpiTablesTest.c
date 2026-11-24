@@ -17,8 +17,9 @@
   interrupts, is in the node as in the DSDT of commit 979ab44 (Static979ab44/), which
   held nothing else, byte for byte.
 
-  The nodes of MTP and SMC (Drivers/AcpiPlatformDxe/CoprocessorNode.c):
-  CoprocessorNodeTest.h. How AML is written (AmlWriter.c): AmlTest.h.
+  The properties of the disk controller's node: AnsNodeTest.h. The nodes of MTP and
+  SMC (Drivers/AcpiPlatformDxe/CoprocessorNode.c): CoprocessorNodeTest.h. How AML is
+  written (AmlWriter.c): AmlTest.h.
 
   Without a serial port (the tree has no /arm-io/uart0, as m1n1 hands it over
   when no host is attached): no DBG2, and the MADT and the DSDT are the same as
@@ -256,7 +257,8 @@ STATIC VOID CheckDbg2(IN CONST CHAR8 *What, IN CONST TEST_MACHINE *Machine, IN U
 }
 
 //
-// The DSDT with the disk controller and no other device; Ans NULL: without any
+// The DSDT with the disk controller, whose properties come from the tree built last,
+// and no other device; Ans NULL: without any
 //
 STATIC UINTN DsdtSizeWith(IN CONST APPLE_CPU *Cpus, IN UINTN CpuCount, IN CONST DSDT_ANS *Ans)
 {
@@ -264,7 +266,7 @@ STATIC UINTN DsdtSizeWith(IN CONST APPLE_CPU *Cpus, IN UINTN CpuCount, IN CONST 
     CONST DSDT_DEVICE  *Devices[1] = { &Device.Dsdt };
 
     if(Ans != NULL) {
-        DescribeAns(Ans, &Device);
+        DescribeAns(BuiltTree()->DeviceTree, Ans, &Device);
     }
     return DsdtSize(Cpus, CpuCount, Devices, Ans != NULL ? 1 : 0);
 }
@@ -275,17 +277,54 @@ STATIC RETURN_STATUS DsdtBuildWith(IN UINT32 OemRevision, IN UINT32 CreatorRevis
     CONST DSDT_DEVICE  *Devices[1] = { &Device.Dsdt };
 
     if(Ans != NULL) {
-        DescribeAns(Ans, &Device);
+        DescribeAns(BuiltTree()->DeviceTree, Ans, &Device);
     }
     return DsdtBuild(OemRevision, CreatorRevision, Cpus, CpuCount, Devices, Ans != NULL ? 1 : 0, Table);
 }
 
 //
+// The properties a tree with this disk controller (BuildAns(); NULL: none) gives its
+// node, as lines of ASL
+//
+STATIC CONST CHAR8 *AnsProperties(IN CONST TEST_ANS *Ans)
+{
+    STATIC CHAR8 Lines[1024];
+    UINTN        Used = 0;
+    UINT32       Index;
+
+    Lines[0] = 0;
+    if(Ans == NULL) {
+        return Lines;
+    }
+    if((Ans->Omit & OMIT_ANS) == 0) {
+        Used += snprintf(Lines + Used, sizeof(Lines) - Used, "          Package (2) { \"ans/compatible\", Package () { \"iop,ascwrap-v6\" } },\n");
+        if((Ans->Omit & OMIT_ANS_CLOCK_GATES) == 0 && Ans->ClockGatesLength != 0) {
+            Used += snprintf(Lines + Used, sizeof(Lines) - Used, "          Package (2) { \"ans/clock-gates\", Package () {");
+            for(Index = 0; Index < Ans->ClockGatesLength / 4; Index++) {
+                Used += snprintf(Lines + Used, sizeof(Lines) - Used, "%s 0x%X", Index == 0 ? "" : ",", (unsigned)Ans->ClockGates[Index]);
+            }
+            Used += snprintf(Lines + Used, sizeof(Lines) - Used, " } },\n");
+        }
+        if((Ans->Omit & OMIT_ANS_INTERRUPT_IDX) == 0) {
+            Used += snprintf(Lines + Used, sizeof(Lines) - Used, "          Package (2) { \"ans/nvme-interrupt-idx\", %u },\n", (unsigned)Ans->NvmeInterruptIdx);
+        }
+    }
+    if((Ans->Omit & OMIT_SART) == 0 && Ans->SartCompatible != NULL) {
+        Used += snprintf(Lines + Used, sizeof(Lines) - Used, "          Package (2) { \"sart-ans/compatible\", Package () {");
+        for(Index = 0; Index < Ans->SartCompatibleLength; Index += strlen(Ans->SartCompatible + Index) + 1) {
+            Used += snprintf(Lines + Used, sizeof(Lines) - Used, "%s \"%s\"", Index == 0 ? "" : ",", Ans->SartCompatible + Index);
+        }
+        Used += snprintf(Lines + Used, sizeof(Lines) - Used, " } },\n");
+    }
+    return Lines;
+}
+
+//
 // The ASL of the disk controller's node, written here from the ACPI and _DSD
 // specifications and not from the builder: the hardware ID, the UUID and the key
-// are spelled out again.
+// are spelled out again. Properties: the lines of those that come from the tree.
 //
-STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
+STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans, IN CONST CHAR8 *Properties)
 {
     UINTN Used;
     UINTN Index;
@@ -328,11 +367,12 @@ STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
         Used += snprintf(Asl + Used, Room - Used, "          Package (2) { \"nvme-secure-bar\", 1 },\n");
     }
     Used += snprintf(Asl + Used, Room - Used,
-                     "          Package (2) { \"sart-version\", %u }\n"
+                     "          Package (2) { \"sart-version\", %u },\n"
+                     "%s"
                      "        }\n"
                      "      })\n"
                      "    }\n",
-                     (unsigned)Ans->SartVersion);
+                     (unsigned)Ans->SartVersion, Properties);
     return Used;
 }
 
@@ -340,8 +380,9 @@ STATIC UINTN WriteAnsAsl(OUT CHAR8 *Asl, IN UINTN Room, IN CONST DSDT_ANS *Ans)
 // The DSDT for these cores and this disk controller (NULL: none), compared with
 // nothing here: it is written to <Name>.aml, and the ASL that describes the same
 // thing to <Name>.asl. run.sh has the ASL compiler build the latter and compares.
+// Properties: what the tree built last gives the disk controller, see WriteAnsAsl().
 //
-STATIC VOID WriteDsdt(IN CONST CHAR8 *Name, IN CONST APPLE_CPU *Cpus, IN UINTN Count, IN CONST DSDT_ANS *Ans, IN UINT32 ChipId)
+STATIC VOID WriteDsdt(IN CONST CHAR8 *Name, IN CONST APPLE_CPU *Cpus, IN UINTN Count, IN CONST DSDT_ANS *Ans, IN CONST CHAR8 *Properties, IN UINT32 ChipId)
 {
     STATIC CONST CHAR8 Suffix[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     STATIC CHAR8       Asl[65536];
@@ -363,12 +404,13 @@ STATIC VOID WriteDsdt(IN CONST CHAR8 *Name, IN CONST APPLE_CPU *Cpus, IN UINTN C
         Used += snprintf(Asl + Used, sizeof(Asl) - Used, "    Device (CPU%c) { Name (_HID, \"ACPI0007\") Name (_UID, %u) }\n", Suffix[Cpus[Index].Number], (unsigned)Cpus[Index].Number);
     }
     if(Ans != NULL) {
-        Used += WriteAnsAsl(Asl + Used, sizeof(Asl) - Used, Ans);
+        Used += WriteAnsAsl(Asl + Used, sizeof(Asl) - Used, Ans, Properties);
     }
     Used += snprintf(Asl + Used, sizeof(Asl) - Used, "  }\n}\n");
     WriteOutput(Name, "asl", Asl, Used);
 }
 
+// With a tree that has no disk controller, and so no properties of one
 STATIC VOID WriteDsdtOfNumbers(IN CONST CHAR8 *Name, IN CONST UINT32 *Numbers, IN UINTN Count, IN CONST DSDT_ANS *Ans)
 {
     APPLE_CPU Cpus[APPLE_MAX_CPUS + 4];
@@ -378,7 +420,8 @@ STATIC VOID WriteDsdtOfNumbers(IN CONST CHAR8 *Name, IN CONST UINT32 *Numbers, I
     for(Index = 0; Index < Count; Index++) {
         Cpus[Index].Number = Numbers[Index];
     }
-    WriteDsdt(Name, Cpus, Count, Ans, 0x8132);
+    BuildMachine(&mM4MacBookPro);
+    WriteDsdt(Name, Cpus, Count, Ans, AnsProperties(NULL), 0x8132);
 }
 
 #define DSDT_OF(Name, ...) \
@@ -487,7 +530,7 @@ STATIC VOID CheckAnsNode(IN CONST CHAR8 *Name, IN CONST TEST_MACHINE *Machine, I
         PrintNode(&Ans.Node);
         return;
     }
-    WriteDsdt(Name, Cpus, Count, Ans.Outcome == AnsNodeMade ? &Ans.Node : NULL, ChipId);
+    WriteDsdt(Name, Cpus, Count, Ans.Outcome == AnsNodeMade ? &Ans.Node : NULL, AnsProperties(Machine->Ans), ChipId);
 }
 
 //
@@ -1034,6 +1077,7 @@ STATIC VOID CheckRefusals(VOID)
 
 #include "AmlTest.h"
 #include "CoprocessorNodeTest.h"
+#include "AnsNodeTest.h"
 
 int main(int argc, char **argv)
 {
@@ -1073,16 +1117,16 @@ int main(int argc, char **argv)
     CheckDbg2("eight cores started on core 2", &mOther, 0x2b9200000ULL);
 
     if(Expect(ReadMachine(&mM4MacBookPro, Cpus, &Count, &UartBase, &ChipId), "M4 MacBook Pro: the tree is read")) {
-        WriteDsdt("m4-macbook-pro", Cpus, Count, NULL, ChipId);
+        WriteDsdt("m4-macbook-pro", Cpus, Count, NULL, NULL, ChipId);
     }
     if(Expect(ReadMachine(&mM4MacBookProOneCore, Cpus, &Count, &UartBase, &ChipId), "M4 MacBook Pro on one core: the tree is read")) {
-        WriteDsdt("m4-macbook-pro-one-core", Cpus, Count, NULL, ChipId);
+        WriteDsdt("m4-macbook-pro-one-core", Cpus, Count, NULL, NULL, ChipId);
     }
     if(Expect(ReadMachine(&mOther, Cpus, &Count, &UartBase, &ChipId), "eight cores: the tree is read")) {
-        WriteDsdt("eight-cores", Cpus, Count, NULL, ChipId);
+        WriteDsdt("eight-cores", Cpus, Count, NULL, NULL, ChipId);
     }
     if(Expect(ReadMachine(&mSparse, Cpus, &Count, &UartBase, &ChipId), "cores 9, 3, 1: the tree is read")) {
-        WriteDsdt("cores-9-3-1", Cpus, Count, NULL, ChipId);
+        WriteDsdt("cores-9-3-1", Cpus, Count, NULL, NULL, ChipId);
     }
     // The scope with cores 2 and 3 is 63 bytes long, the most one length byte holds; one core more needs two
     DSDT_OF("core-0", 0);
@@ -1093,6 +1137,7 @@ int main(int argc, char **argv)
     DSDT_OF("cores-0-to-31", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31);
 
     CheckAnsNodes();
+    CheckAnsProperties();
 
     CheckCoprocessorNodes();
     if(argc == 5) {

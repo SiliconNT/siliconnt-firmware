@@ -6,10 +6,11 @@
 # next to every DSDT and compares the two.
 # Needs: cc, iasl (acpica-tools).
 # Usage: ./run.sh [<device tree> <ASL>]
-#   With these it also builds the nodes of MTP and SMC from a whole device tree, the
-#   raw bytes m1n1 read it as, and compares them with the ASL, which holds the two
-#   Device () blocks and nothing else. The tree must be the one of an M4 MacBook Pro
-#   (J604) that the tests describe. It is Apple's and is not in this repository.
+#   With these it also builds the nodes of the disk controller, MTP and SMC from a
+#   whole device tree, the raw bytes m1n1 read it as, and compares them with
+#   AnsNode.asl and the ASL, which holds the Device () blocks of MTP and SMC and nothing
+#   else. The tree must be the one of an M4 MacBook Pro (J604) that the tests describe.
+#   It is Apple's and is not in this repository.
 set -e
 [ $# = 0 ] || [ $# = 2 ] || { echo "usage: run.sh [<device tree> <ASL>]" >&2; exit 2; }
 [ $# = 0 ] || set -- "$(realpath "$1")" "$(realpath "$2")"

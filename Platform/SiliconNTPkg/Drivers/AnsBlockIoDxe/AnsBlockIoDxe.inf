@@ -1,5 +1,6 @@
 ## @file
-#  The internal disk of an Apple silicon Mac, read-only, as EFI_BLOCK_IO_PROTOCOL.
+#  The internal disk of an Apple silicon Mac, every namespace read and written, as
+#  EFI_BLOCK_IO_PROTOCOL.
 #  See AnsBlockIoDxe.c.
 #
 #  The disk controller's core is the directory ans/core of siliconnt-drivers
@@ -50,6 +51,7 @@
   DebugLib
   DmaLib
   IoLib
+  MemoryAllocationLib
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint

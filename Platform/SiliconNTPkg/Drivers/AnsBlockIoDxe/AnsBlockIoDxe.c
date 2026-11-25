@@ -803,10 +803,14 @@ AnsDiskFindNamespaces (
 }
 
 /**
-  Takes back the protocols of the namespaces published so far.
+  Takes back the protocols of the namespaces published so far. A namespace whose
+  protocols cannot be taken back keeps its handle.
+
+  @retval TRUE   All of them are taken back.
+  @retval FALSE  Some are still published.
 **/
 STATIC
-VOID
+BOOLEAN
 AnsDiskUnpublish (
   IN OUT ANS_DISK  *Disk
   )
@@ -814,7 +818,9 @@ AnsDiskUnpublish (
   ANS_DISK_NAMESPACE  *Ns;
   UINTN               Index;
   EFI_STATUS          Status;
+  BOOLEAN             All;
 
+  All = TRUE;
   for (Index = 0; Index < Disk->NamespaceCount; Index++) {
     Ns = &Disk->Namespaces[Index];
     if (Ns->Handle == NULL) {
@@ -831,10 +837,14 @@ AnsDiskUnpublish (
                     );
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot take back the protocols of namespace %u: %r\n", Ns->NamespaceId, Status));
+      All = FALSE;
+      continue;
     }
 
     Ns->Handle = NULL;
   }
+
+  return All;
 }
 
 /**
@@ -896,7 +906,12 @@ AnsDiskWatch (
 /**
   Brings the controller up and publishes its namespaces: the flush and stop at
   ExitBootServices and at a reset first, then the protocols. Publishes nothing when
-  any step fails, and the controller is down again then.
+  any step fails, and the controller is down again then; except when the protocols
+  of a namespace cannot be taken back after those of another could not be
+  installed. Then, as NvmExpressDxe does with a namespace it cannot take back, that
+  namespace stays usable: the controller, the memory, the flush and stop at
+  ExitBootServices and at a reset stay, and so does the driver, which an error
+  would have unloaded from under them.
 **/
 STATIC
 EFI_STATUS
@@ -942,7 +957,11 @@ AnsDiskPublish (
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot install the protocols of namespace %u: %r\n", Ns->NamespaceId, Status));
       Ns->Handle = NULL;
-      AnsDiskUnpublish (Disk);
+      if (!AnsDiskUnpublish (Disk)) {
+        DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: namespaces stay published, so does the controller\n"));
+        return EFI_SUCCESS;
+      }
+
       Reset->UnregisterResetNotify (Reset, AnsDiskResetNotify);
       gBS->CloseEvent (Disk->ExitBootServicesEvent);
       AnsDiskForget (Disk);

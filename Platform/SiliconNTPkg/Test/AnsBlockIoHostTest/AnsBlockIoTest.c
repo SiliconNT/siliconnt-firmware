@@ -21,7 +21,8 @@
       event, the reset notification, the memory for the namespaces or the
       protocols of any of them cannot be had (those installed are taken back),
       or when the tree has no controller (then no register is touched and
-      nothing allocated).
+      nothing allocated). When those installed cannot all be taken back, they
+      stay usable with the controller, and are flushed at ExitBootServices.
     - Reads: one block; reads that must be split; the last blocks; past the
       end; a length that is not whole blocks; a buffer that is not aligned;
       DmaMap() mapping less than asked; 512-byte blocks. The data must be what
@@ -827,6 +828,7 @@ STATIC BOOLEAN  mNoResetProtocol;
 STATIC BOOLEAN  mFailRegister;
 STATIC BOOLEAN  mFailCreateEvent;
 STATIC UINTN    mFailInstallAt;     // this install fails, from 1; 0: none
+STATIC UINTN    mFailUninstallOf;   // the protocols of this install cannot be taken back, from 1; 0: none
 
 //
 // Events that call ResetSystem(), at TPL_NOTIFY as the watchdog's and the terminal's
@@ -1081,6 +1083,11 @@ StubUninstallMultipleProtocolInterfaces (
     return EFI_INVALID_PARAMETER;
   }
 
+  // What a driver that does not let go of the handle gives
+  if (Index + 1 == mFailUninstallOf) {
+    return EFI_ACCESS_DENIED;
+  }
+
   va_start (Marker, Handle);
   for (Guid = va_arg (Marker, EFI_GUID *); Guid != NULL; Guid = va_arg (Marker, EFI_GUID *)) {
     Interface = va_arg (Marker, VOID *);
@@ -1170,6 +1177,7 @@ NewWorld (
   mFailRegister    = FALSE;
   mFailCreateEvent = FALSE;
   mFailInstallAt   = 0;
+  mFailUninstallOf = 0;
 
   mResetsRegistered   = 0;
   mResetsUnregistered = 0;
@@ -1688,6 +1696,9 @@ TestPublishFails (
   VOID
   )
 {
+  UINT8   *Buffer;
+  UINT32  Flushes;
+
   NewWorld ();
   mFailPool = TRUE;
   Expect (Boot (&mM4MacBookProWithAns) == EFI_OUT_OF_RESOURCES && mInstalls == 0 && mEventsCreated == 0, "no memory for the namespaces: not published");
@@ -1729,6 +1740,30 @@ TestPublishFails (
   Expect (mInstalls == 2 && mUninstalls == 2 && mLive == 0, "  those of 1 and 2 are taken back");
   Expect (mEventsClosed == 1 && mResetsUnregistered == 1 && DownNormally () && mPoolFrees == 1, "  the event is closed, the reset notification taken back, the controller brought down");
   CheckClean ("no protocols for namespace 3");
+
+  NewWorld ();
+  mFailInstallAt   = 3;
+  mFailUninstallOf = 1;
+  Expect (Boot (&mM4MacBookProWithAns) == EFI_SUCCESS, "nor those of 3, and those of 1 cannot be taken back: the driver stays, as NvmExpressDxe's");
+  Expect (
+    mInstalls == 2 && mUninstalls == 1 && mLive == 1 && mBlockIos[0] != NULL && mAnsDisk.Namespaces != NULL &&
+    mAnsDisk.Namespaces[0].Handle == (EFI_HANDLE)&mHandleTokens[0] && mAnsDisk.Namespaces[1].Handle == NULL,
+    "  namespace 1 stays published and keeps its handle, 2 is taken back"
+    );
+  Expect (
+    mEventsClosed == 0 && mResetsUnregistered == 0 && mPoolFrees == 0 && ans_get_state (&mAnsDisk.Core) == ANS_READY,
+    "  the event, the reset notification, the controller and its memory stay"
+    );
+  Buffer = NewBuffer (SIZE_4KB);
+  Expect (Read (0, SIZE_4KB, Buffer) == EFI_SUCCESS && OnDisk (1, 0, Buffer, SIZE_4KB), "  namespace 1 can be read");
+  Flushes = mFake->flushes;
+  ExitBootServices ();
+  Expect (
+    ans_get_state (&mAnsDisk.Core) == ANS_OFF && mFake->cp == CP_OFF && mFake->shutdown_done && mFake->flushes - Flushes == M4_NAMESPACES,
+    "  ExitBootServices flushes the namespaces and brings the controller down"
+    );
+  CheckClean ("namespace 1 stays");
+  free (Buffer);
 }
 
 STATIC VOID

@@ -14,7 +14,8 @@
                writes: no CopyMem() or SetMem() on memory the device shares
                (findings/0071 conclusion 6).
   Waiting      MicroSecondDelay() of TimerLib, which spins on the generic
-               timer. Usable inside ExitBootServices, unlike gBS->Stall().
+               timer. Usable inside ExitBootServices and a reset,
+               unlike gBS->Stall().
   Log          One line to DEBUG_INFO, with "AnsBlockIoDxe: " in front.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -138,7 +139,7 @@ ans_env_dma_alloc (
   ZeroMem (dma, sizeof (*dma));
 
   if (env->Exiting) {
-    ans_env_log (env, "env: device memory asked for inside ExitBootServices, refused");
+    ans_env_log (env, "env: device memory asked for after ExitBootServices or a reset began, refused");
     return false;
   }
 

@@ -28,7 +28,7 @@
   does not hold, there is no node and the DSDT is the one without it; the outcome
   says which.
 
-  What the node holds and why: SiliconNT docs/findings/0062, 0086 and 0095.
+  What the node holds and why: SiliconNT docs/findings/0062, 0086, 0095 and 0138.
 
   Nothing here calls a firmware service: AcpiPlatformDxe.c prints the outcome, and
   Test/AcpiTablesHostTest compiles this code for the host.

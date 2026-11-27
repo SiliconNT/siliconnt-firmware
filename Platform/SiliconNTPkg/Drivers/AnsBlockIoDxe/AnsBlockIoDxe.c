@@ -665,6 +665,7 @@ AnsDiskForget (
   )
 {
   ans_stop (&Disk->Core);
+  Disk->Env.State = AnsDiskDown;
   FreePool (Disk->Namespaces);
   Disk->Namespaces     = NULL;
   Disk->NamespaceCount = 0;
@@ -754,6 +755,7 @@ AnsDiskPublish (
   EFI_RESET_NOTIFICATION_PROTOCOL  *Reset;
 
   ZeroMem (Disk, sizeof (*Disk));
+  Disk->Env.State = AnsDiskStarting;
 
   Status = AnsDiskStart (BootInfo, Disk);
   if (EFI_ERROR (Status)) {
@@ -765,6 +767,8 @@ AnsDiskPublish (
     ans_stop (&Disk->Core);
     return Status;
   }
+
+  Disk->Env.State = AnsDiskReady;
 
   Status = AnsDiskWatch (Disk, &Reset);
   if (EFI_ERROR (Status)) {

@@ -28,6 +28,7 @@
 // The disk, as AnsBlockIoDxe.c drives it
 //
 typedef enum {
+  AnsDiskStarting,      // being brought up, its namespaces not found yet
   AnsDiskReady,         // up: requests are taken
   AnsDiskHandingOver,   // inside ExitBootServices or a reset: flushing, then bringing it down
   AnsDiskDown           // brought down, handed over or after a command that did not complete;

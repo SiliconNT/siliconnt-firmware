@@ -167,21 +167,6 @@ SimpleFbDxeInitialize(
     return EFI_DEVICE_ERROR;
   }
 
-  /*
-   * Bytes per line: the stride of the boot arguments, which iBoot and m1n1 give
-   * in bytes; width * 4 when they give none. A line holds whole pixels and at
-   * least the width.
-   */
-  UINT64 LineLength = (FramebufferStride != 0)
-                          ? FramebufferStride
-                          : (UINT64)FramebufferWidth * FB_BYTES_PER_PIXEL;
-  if (LineLength < (UINT64)FramebufferWidth * FB_BYTES_PER_PIXEL ||
-      LineLength % FB_BYTES_PER_PIXEL != 0 ||
-      LineLength / FB_BYTES_PER_PIXEL > MAX_UINT32) {
-    DEBUG((EFI_D_ERROR, "SimpleFbDxe: Invalid framebuffer stride %lld for width %d\n", FramebufferStride, FramebufferWidth));
-    return EFI_DEVICE_ERROR;
-  }
-
   /* Prepare struct */
   if (mDisplay.Mode == NULL) {
     Status = gBS->AllocatePool(
@@ -216,10 +201,10 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->Info->VerticalResolution   = FramebufferHeight;
 
   /* SimpleFB runs on a8r8g8b8 (FB_BITS_PER_PIXEL) for WoA devices */
-  UINTN                FrameBufferSize    = (UINTN)(LineLength * FramebufferHeight);
+  UINTN                FrameBufferSize    = (UINTN)(FramebufferStride * FramebufferHeight);
   EFI_PHYSICAL_ADDRESS FrameBufferAddress = FramebufferAddr;
 
-  mDisplay.Mode->Info->PixelsPerScanLine = (UINT32)(LineLength / FB_BYTES_PER_PIXEL);
+  mDisplay.Mode->Info->PixelsPerScanLine = (UINT32)(FramebufferStride / FB_BYTES_PER_PIXEL);
   mDisplay.Mode->Info->PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
   mDisplay.Mode->SizeOfInfo      = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
   mDisplay.Mode->FrameBufferBase = FrameBufferAddress;

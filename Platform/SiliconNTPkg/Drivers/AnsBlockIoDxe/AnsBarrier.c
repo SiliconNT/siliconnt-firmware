@@ -1,8 +1,7 @@
 /** @file
   The two barriers of ans_env.h, as m1n1 writes them: dma_wmb() is "dmb oshst"
   and dma_rmb() is "dmb oshld" (m1n1 src/utils.h). A file of their own because
-  they are the one part of the environment that is ARM code; the host test
-  brings its own.
+  they are the one part of the environment that is ARM code.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/

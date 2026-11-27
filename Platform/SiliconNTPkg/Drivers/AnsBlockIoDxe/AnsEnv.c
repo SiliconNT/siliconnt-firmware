@@ -1,18 +1,16 @@
 /** @file
   ans_env.h of the disk controller's core, for the firmware. See AnsEnv.h.
 
-  Registers    The four ranges AnsBlockIoDxe.c reads from the device tree. An
-               access outside its range, or not aligned to its size, is
-               refused: logged, the hardware not touched, a read gives all
-               ones. MmioRead64() and MmioWrite64() of the ARM IoLib are single
-               64-bit accesses.
+  Registers    The four ranges AnsBlockIoDxe.c reads from the device tree.
+               MmioRead64() and MmioWrite64() of the ARM IoLib are single 64-bit
+               accesses.
   Memory       Pages from DmaAllocateAlignedBuffer(): physically contiguous,
                aligned to 16 KiB, mapped write-combining (Normal non-cacheable
                on ARM) and so not cached. The device address is what
                DmaMap(MapOperationBusMasterCommonBuffer) gives for them, not the
                CPU address taken as it is. Filled with zeros by aligned 64-bit
                writes: no CopyMem() or SetMem() on memory the device shares
-               (findings/0071 conclusion 6).
+               (SiliconNT docs/findings/0071).
   Waiting      MicroSecondDelay() of TimerLib, which spins on the generic
                timer. Usable inside ExitBootServices and a reset,
                unlike gBS->Stall().
@@ -35,33 +33,6 @@
 #define ANS_ENV_LOG_PREFIX       "AnsBlockIoDxe: "
 #define ANS_ENV_LOG_FORMAT_SIZE  256
 
-/**
-  Whether an access of Width bytes at Offset fits inside the region and is
-  aligned to its size. A refused one is logged and counted.
-**/
-STATIC
-BOOLEAN
-AccessFits (
-  IN struct ans_env    *Env,
-  IN enum ans_region   Region,
-  IN UINT32            Offset,
-  IN UINT32            Width
-  )
-{
-  if (((UINT32)Region < ANS_RGN_COUNT) &&
-      (Env->Region[Region].Base != 0) &&
-      ((Offset & (Width - 1)) == 0) &&
-      (Offset <= Env->Region[Region].Size) &&
-      (Width <= Env->Region[Region].Size - Offset))
-  {
-    return TRUE;
-  }
-
-  Env->Refused++;
-  ans_env_log (Env, "env: refused %u-byte access to region %u offset 0x%x", Width, (UINT32)Region, Offset);
-  return FALSE;
-}
-
 uint32_t
 ans_env_read32 (
   struct ans_env   *env,
@@ -69,10 +40,6 @@ ans_env_read32 (
   uint32_t         offset
   )
 {
-  if (!AccessFits (env, rgn, offset, sizeof (UINT32))) {
-    return MAX_UINT32;
-  }
-
   return MmioRead32 ((UINTN)(env->Region[rgn].Base + offset));
 }
 
@@ -84,10 +51,6 @@ ans_env_write32 (
   uint32_t         value
   )
 {
-  if (!AccessFits (env, rgn, offset, sizeof (UINT32))) {
-    return;
-  }
-
   MmioWrite32 ((UINTN)(env->Region[rgn].Base + offset), value);
 }
 
@@ -98,10 +61,6 @@ ans_env_read64 (
   uint32_t         offset
   )
 {
-  if (!AccessFits (env, rgn, offset, sizeof (UINT64))) {
-    return MAX_UINT64;
-  }
-
   return MmioRead64 ((UINTN)(env->Region[rgn].Base + offset));
 }
 
@@ -113,10 +72,6 @@ ans_env_write64 (
   uint64_t         value
   )
 {
-  if (!AccessFits (env, rgn, offset, sizeof (UINT64))) {
-    return;
-  }
-
   MmioWrite64 ((UINTN)(env->Region[rgn].Base + offset), value);
 }
 
@@ -138,16 +93,6 @@ ans_env_dma_alloc (
 
   ZeroMem (dma, sizeof (*dma));
 
-  if (env->Exiting) {
-    ans_env_log (env, "env: device memory asked for after ExitBootServices or a reset began, refused");
-    return false;
-  }
-
-  if ((size == 0) || (size > ANS_ENV_DMA_MAX_SIZE)) {
-    ans_env_log (env, "env: device memory of 0x%llx bytes asked for, refused", (unsigned long long)size);
-    return false;
-  }
-
   Pages  = EFI_SIZE_TO_PAGES (size);
   Status = DmaAllocateAlignedBuffer (EfiBootServicesData, Pages, ANS_ENV_DMA_ALIGNMENT, &Host);
   if (EFI_ERROR (Status)) {
@@ -159,19 +104,8 @@ ans_env_dma_alloc (
   Device  = 0;
   Mapping = NULL;
   Status  = DmaMap (MapOperationBusMasterCommonBuffer, Host, &Bytes, &Device, &Mapping);
-  if (EFI_ERROR (Status) || (Bytes != EFI_PAGES_TO_SIZE (Pages)) || ((Device & (ANS_ENV_DMA_ALIGNMENT - 1)) != 0)) {
-    ans_env_log (
-      env,
-      "env: DmaMap of %u pages gives 0x%llx bytes at device address 0x%llx (status 0x%llx), not used",
-      (UINT32)Pages,
-      (unsigned long long)Bytes,
-      (unsigned long long)Device,
-      (unsigned long long)Status
-      );
-    if (!EFI_ERROR (Status)) {
-      DmaUnmap (Mapping);
-    }
-
+  if (EFI_ERROR (Status)) {
+    ans_env_log (env, "env: DmaMap of %u pages failed (status 0x%llx)", (UINT32)Pages, (unsigned long long)Status);
     DmaFreeBuffer (Pages, Host);
     return false;
   }
@@ -195,36 +129,15 @@ ans_env_dma_free (
   )
 {
   EFI_STATUS  Status;
-  VOID        *Host;
-  VOID        *Mapping;
-  UINTN       Pages;
 
-  Host    = dma->va;
-  Mapping = dma->env_priv;
-  Pages   = EFI_SIZE_TO_PAGES (dma->size);
-  ZeroMem (dma, sizeof (*dma));
-  if (Host == NULL) {
+  if (env->State == AnsDiskHandingOver) {
     return;
   }
 
-  if (env->Exiting) {
-    return;
-  }
-
-  Status = DmaUnmap (Mapping);
-  if (EFI_ERROR (Status)) {
-    //
-    // Better to keep the pages than to free memory whose mapping is in an
-    // unknown state
-    //
-    ans_env_log (env, "env: DmaUnmap failed (status 0x%llx), the memory is kept", (unsigned long long)Status);
-    return;
-  }
-
-  Status = DmaFreeBuffer (Pages, Host);
-  if (EFI_ERROR (Status)) {
-    ans_env_log (env, "env: DmaFreeBuffer failed (status 0x%llx)", (unsigned long long)Status);
-  }
+  Status = DmaUnmap (dma->env_priv);
+  ASSERT_EFI_ERROR (Status);
+  Status = DmaFreeBuffer (EFI_SIZE_TO_PAGES (dma->size), dma->va);
+  ASSERT_EFI_ERROR (Status);
 }
 
 void

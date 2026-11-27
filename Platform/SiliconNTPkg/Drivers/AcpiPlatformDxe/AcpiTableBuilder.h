@@ -54,7 +54,7 @@ MadtBuild (
   UartBase. UartBase is 0 when the device tree has no /arm-io/uart0, as when m1n1
   runs the guest without a host. Then there is no port for the Windows kernel
   debugger; without a DBG2, Windows' loader finds no debug device, loads kd.dll
-  instead and touches no device (SiliconNT docs/findings/0068, conclusion 6).
+  instead and touches no device (SiliconNT docs/findings/0068).
 **/
 BOOLEAN
 Dbg2Wanted (
@@ -132,11 +132,7 @@ typedef struct {
 
   @retval RETURN_SUCCESS            Table holds DsdtSize () bytes.
   @retval RETURN_INVALID_PARAMETER  A core number is 36 or above: there is no
-                                    name for it. Or a register range of a device is
-                                    empty or reaches beyond the address space, or a
-                                    device has more than DSDT_MAX_ELEMENTS
-                                    properties, or one of them more than that many
-                                    elements. DsdtSize () is 0 then.
+                                    name for it. DsdtSize () is 0 then.
 **/
 UINTN
 DsdtSize (

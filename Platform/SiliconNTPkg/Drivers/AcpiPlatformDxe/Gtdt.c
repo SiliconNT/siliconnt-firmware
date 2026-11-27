@@ -16,7 +16,7 @@
  * Silicon/Apple/T602XFamilyPkg/AcpiTables/GTDT.aslc. The watchdog entry was removed.
  *
  * The EL2 layer turns exactly one timer into a GIC interrupt: the virtual timer,
- * INTID 27 (SiliconNT docs/DESIGN.md). That is the "Virtual EL1 Timer GSIV" below
+ * INTID 27 (SiliconNT docs/design/firmware.md). That is the "Virtual EL1 Timer GSIV" below
  * (ACPI 6.6 table 5.136). The other three numbers are the Mu defaults; the EL2 layer
  * never raises them. Which fields Windows reads, and what it requires of the flags,
  * is an open question (SiliconNT docs/findings/README.md, Q10).

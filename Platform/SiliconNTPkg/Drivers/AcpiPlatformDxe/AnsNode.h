@@ -4,22 +4,23 @@
   AppleGetAnsDevice()) and the table of interrupt numbers m1n1 hands over
   (AppleGetAicToGic(), AppleFindGicInterrupt()).
 
-  The node describes the whole device, as those of CoprocessorNode.h do: all register
-  ranges and all interrupt lines of /arm-io/ans and /arm-io/sart-ans. The driver of
-  the controller takes the first four ranges and the first two lines by position, so
-  these come first and keep their meaning; the rest follows in the order of the tree.
-  "memory-names" and "interrupt-names" in _DSD name everything, in the order of _CRS.
+  The node describes the whole device, as those of CoprocessorNode.h do: the
+  register ranges of /arm-io/ans and /arm-io/sart-ans in the order of the tree, then
+  the controller's register in the power manager, "ans-pmgr"; the interrupt lines
+  of /arm-io/ans in the order of the tree. An entry of "reg" of size 0 and a range
+  the power manager has registers in are left out. "memory-names" and
+  "interrupt-names" in _DSD name everything, in the order of _CRS, "node-entry";
+  a driver looks for a name.
 
-  _DSD also holds every property of the two nodes and of iop-ans-nub that describes
-  hardware (DeviceProperties.h), after the four the driver goes by. Two of these four,
-  "nvme-secure-bar" and "sart-version", are properties of the tree under keys of their
-  own; they are not there a second time as "ans/nvme-secure-bar" and
-  "sart-ans/sart-version".
+  The NVMe registers are a window the tree has no entry for: it starts where
+  AppleGetAns() says and is as long. It takes the place of the entry it starts at,
+  under the name "ans-nvme". Every byte is listed once: of a range that overlaps
+  ranges before it only what they do not hold is listed, under the same name.
 
-  Every byte is listed once: of a range that overlaps ranges that come before it only
-  what they do not hold is listed, under the same name. An entry of "reg" of size 0
-  and a range the power manager has registers in are left out. So is a property whose
-  value does not fit; it does not prevent the node.
+  _DSD also holds "nvme-secure-bar" (1, only when the tree has it), "sart-version"
+  and the properties of the two nodes and of the nodes below them
+  (DeviceProperties.h), but for the tree's own "nvme-secure-bar" and
+  "sart-version".
 
   The node is made only when all of it can be described. Without the device, without
   the version of its SART, without its register in the power manager, with a "reg" or
@@ -42,26 +43,14 @@
 #include "DeviceProperties.h"
 
 //
-// The positions the driver goes by
+// The ranges of the tree, the window and the register in the power manager, and the
+// pieces overlapping ranges may be cut into
 //
-#define ANS_RANGE_NVME         0
-#define ANS_RANGE_COPROCESSOR  1
-#define ANS_RANGE_SART         2
-#define ANS_RANGE_PMGR         3    // the controller's register in the power manager
-#define ANS_RANGE_FIRST_OTHER  4
-
-#define ANS_LINE_NVME         0
-#define ANS_LINE_MAILBOX      1     // "a message has come in"
-#define ANS_LINE_FIRST_OTHER  2
-
-// Twice as many as the tree may have: a range that overlaps others may give several
-#define ANS_MAX_RANGES  (ANS_RANGE_FIRST_OTHER + 2 * APPLE_DEVICE_MAX_RANGES)
+#define ANS_MAX_RANGES  (2 * APPLE_DEVICE_MAX_RANGES + 2)
 
 /**
   The internal disk controller as the DSDT describes it: its register ranges and GIC
-  interrupt numbers (GSIVs), in the order of _CRS. Gsiv[N] is of Lines[N]. Its _DSD
-  holds the names of both, "nvme-secure-bar" when SecureBar is set, then
-  "sart-version" with SartVersion, then the properties of the tree.
+  interrupt numbers (GSIVs), in the order of _CRS. Gsiv[N] is of Lines[N].
 **/
 typedef struct {
   APPLE_DEVICE_RANGE    Ranges[ANS_MAX_RANGES];
@@ -85,7 +74,6 @@ typedef enum {
   AnsNodeNoSartVersion,     // AppleGetAnsSartVersion() failed with Status
   AnsNodeNoPmgr,            // AppleGetAnsPmgr() failed with Status
   AnsNodeNotWhole,          // AppleGetAnsDevice() failed with Status; Whole says at what
-  AnsNodeNoRoom,            // more ranges than ANS_MAX_RANGES
   AnsNodeNoTable,           // AppleGetAicToGic() failed with Status
   AnsNodeLineMissing        // the table does not hold MissingLine
 } ANS_NODE_OUTCOME;

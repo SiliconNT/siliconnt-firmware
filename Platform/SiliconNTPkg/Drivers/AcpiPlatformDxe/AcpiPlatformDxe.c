@@ -139,9 +139,7 @@ PrintSkipped (
       Name,
       Skipped->Key,
       (UINT32)Skipped->Length,
-      Skipped->Reason == PropertySkippedValue     ? "they are not a value of its type" :
-      Skipped->Reason == PropertySkippedReference ? "the node it points to cannot be used" :
-                                                    "there is no room for it"
+      Skipped->Reason == PropertySkippedValue ? "they are not a value of any type" : "there is no room for it"
       ));
   }
 
@@ -202,21 +200,8 @@ PrintAnsNode (
     case AnsNodeMade:
       DEBUG ((
         DEBUG_INFO,
-        "AcpiPlatformDxe: disk controller ANS0, %a: NVMe 0x%lx+0x%lx, coprocessor 0x%lx+0x%lx, SART 0x%lx+0x%lx, "
-        "power manager 0x%lx+0x%lx, controller AIC %u is GIC %u, mailbox AIC %u is GIC %u, %a, SART version %u\n",
+        "AcpiPlatformDxe: disk controller ANS0, %a: %a, SART version %u\n",
         DSDT_ANS_HID,
-        Ans->Node.Ranges[ANS_RANGE_NVME].Range.Base,
-        Ans->Node.Ranges[ANS_RANGE_NVME].Range.Size,
-        Ans->Node.Ranges[ANS_RANGE_COPROCESSOR].Range.Base,
-        Ans->Node.Ranges[ANS_RANGE_COPROCESSOR].Range.Size,
-        Ans->Node.Ranges[ANS_RANGE_SART].Range.Base,
-        Ans->Node.Ranges[ANS_RANGE_SART].Range.Size,
-        Ans->Node.Ranges[ANS_RANGE_PMGR].Range.Base,
-        Ans->Node.Ranges[ANS_RANGE_PMGR].Range.Size,
-        Ans->Node.Lines[ANS_LINE_NVME].Aic,
-        Ans->Node.Gsiv[ANS_LINE_NVME],
-        Ans->Node.Lines[ANS_LINE_MAILBOX].Aic,
-        Ans->Node.Gsiv[ANS_LINE_MAILBOX],
         Ans->Node.SecureBar ? "nvme-secure-bar" : "no nvme-secure-bar",
         Ans->Node.SartVersion
         ));
@@ -242,9 +227,6 @@ PrintAnsNode (
         Ans->Whole.FailedNode,
         Ans->Status
         ));
-      break;
-    case AnsNodeNoRoom:
-      DEBUG ((DEBUG_WARN, "AcpiPlatformDxe: no disk controller node: it has more than %u register ranges\n", (UINT32)ANS_MAX_RANGES));
       break;
     case AnsNodeLineMissing:
       DEBUG ((

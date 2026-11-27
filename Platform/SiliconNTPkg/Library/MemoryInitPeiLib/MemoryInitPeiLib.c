@@ -38,9 +38,8 @@
 //
 // MMIO: everything from the lowest to the highest "ranges" entry of the Apple
 // device tree node /arm-io (AppleGetMmioSpan), as one range. On the M4 MacBook
-// Pro that is 0x2_0000_0000 .. 0x1c_c000_0000 (SiliconNT docs/findings/0017,
-// section 1).
-// GIC: emulated by the EL2 layer, not real hardware (SiliconNT docs/DESIGN.md).
+// Pro that is 0x2_0000_0000 .. 0x1c_c000_0000 (SiliconNT docs/findings/0017).
+// GIC: emulated by the EL2 layer, not real hardware (SiliconNT docs/design/el2-gic.md).
 // The Redistributor range is as long as the highest core number of the device
 // tree asks for (EmulatedGic.h).
 //

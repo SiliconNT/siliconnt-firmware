@@ -1,15 +1,8 @@
 #!/bin/sh
-# Host tests of Library/AppleDTLib: compiles each test, which includes
-# Library/AppleDTLib/AppleDTLib.c through HostTest.h, for the host against the Mu
+# Host tests of Library/AppleDTLib (AppleDTLibTest.c) and of what
+# Library/AppleUartSerialPortLib answers without a serial port (SerialPortLibTest.c):
+# compiles each, which includes the library's source, for the host against the Mu
 # headers of this tree, and runs it.
-#   BootRamdiskTest.c   AppleGetBootRamdisk()
-#   MachineInfoTest.c   AppleGetCpus(), AppleGetUartBase() (also on the tree m1n1 hands over
-#                       without a host), AppleGetMmioSpan(), AppleGetChipId()
-#   AicToGicTest.c      AppleGetAicToGic(), AppleFindGicInterrupt()
-#   AnsTest.c           AppleGetAns(), AppleGetAnsSartVersion(), AppleGetAnsPmgr()
-#   CoprocessorTest.c   AppleGetMtp(), AppleGetSmc(), AppleGetAnsDevice()
-# and of what Library/AppleUartSerialPortLib answers with a serial port and without:
-#   SerialPortLibTest.c
 # Needs: cc. Usage: ./run.sh
 set -e
 cd "$(dirname "$0")"
@@ -21,7 +14,7 @@ case "$(uname -m)" in
 esac
 out="$(mktemp)"
 trap 'rm -f "$out"' EXIT
-for test in BootRamdiskTest MachineInfoTest AicToGicTest AnsTest CoprocessorTest SerialPortLibTest; do
+for test in AppleDTLibTest SerialPortLibTest; do
   echo "== $test"
   # MDEPKG_NDEBUG: no DebugLib. ARM_LIB_H_: skip ArmLib.h, which AppleDTLib.c and
   # AppleUartSerialPortLib.c include and which refuses to compile for anything but

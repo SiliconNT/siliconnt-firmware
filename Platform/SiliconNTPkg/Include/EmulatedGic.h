@@ -1,6 +1,6 @@
 /** @file
   The GIC the EL2 layer emulates, as far as the firmware has to know its shape
-  (SiliconNT docs/DESIGN.md; m1n1, src/hv/hv.h and src/hv/hv_vgic.c).
+  (SiliconNT docs/design/el2-gic.md; m1n1, src/hv/hv.h and src/hv/hv_vgic.c).
 
   The Distributor is at PcdGicDistributorBase. The Redistributor of the core
   m1n1 numbers n is two 64 KB frames at

@@ -209,7 +209,6 @@ RETURN_STATUS AppleGetUartBase(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base)
 // The device registers: from the lowest address of "ranges" of /arm-io to the
 // end of the highest range.
 //
-// RETURN_INVALID_PARAMETER also when a range wraps around the address space.
 // RETURN_NOT_FOUND also when "ranges" is empty.
 //
 RETURN_STATUS AppleGetMmioSpan(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size);
@@ -248,7 +247,7 @@ RETURN_STATUS AppleGetBootRamdisk(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Ba
 // The table, version 1, little-endian:
 //
 //   offset 0  version, 32 bits: 1
-//   offset 4  count n, 32 bits: at most APPLE_AIC_TO_GIC_MAX_COUNT
+//   offset 4  count n, 32 bits
 //   offset 8  n AIC numbers of 32 bits ("die * lines per die + line"),
 //             strictly ascending; the k-th is GIC interrupt 32 + k
 //
@@ -260,35 +259,27 @@ RETURN_STATUS AppleGetBootRamdisk(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Ba
 //
 #define APPLE_AIC_TO_GIC_VERSION    1
 #define APPLE_AIC_TO_GIC_FIRST_GIC  32      // the first shared peripheral interrupt (SPI)
-#define APPLE_AIC_TO_GIC_MAX_COUNT  988     // SPIs 32-1019 (Arm IHI 0069H.b, table 2-1)
 
 typedef struct
 {
-    UINT64       Base;      // what the property says, or 0 if it is not 16 bytes long
+    UINT64       Base;      // what the property says
     UINT64       Size;
-    UINT32       Version;   // what the table says, or 0 if it was not read
+    UINT32       Version;   // what the table says
     UINT32       Count;
     CONST UINT32 *Aic;      // the Count AIC numbers; NULL unless RETURN_SUCCESS
 } APPLE_AIC_TO_GIC;
 
 //
-// Reads the table and checks it. Table->Aic points into the memory the loader
-// filled; the entry code keeps that memory as boot services data.
+// Reads the table. Table->Aic points into the memory the loader filled; the
+// entry code keeps that memory as boot services data.
 //
 // RETURN_SUCCESS              *Table is the table.
-// RETURN_NOT_FOUND            There is no "AICToGIC" property: no table.
-// RETURN_INVALID_PARAMETER    The property cannot be used: it is not 16 bytes
-//                             long, the base is not the start of a page, the
-//                             size is below 8, or the range is not inside the
-//                             memory the boot arguments describe. The table has
-//                             not been read.
+// RETURN_NOT_FOUND            There is no "AICToGIC" property of 16 bytes: no
+//                             table. *Table is all 0.
 // RETURN_INCOMPATIBLE_VERSION The version is not APPLE_AIC_TO_GIC_VERSION.
-// RETURN_BAD_BUFFER_SIZE      The count is above APPLE_AIC_TO_GIC_MAX_COUNT, or
-//                             the size is not 8 + 4 * count.
-// RETURN_COMPROMISED_DATA     The AIC numbers are not strictly ascending.
+//                             *Table holds Base, Size and Version.
 //
-// Whatever the status, *Table holds what was read. With any status but
-// RETURN_SUCCESS the caller goes on as if there were no table.
+// With any status but RETURN_SUCCESS the caller goes on as if there were no table.
 //
 RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_GIC *Table);
 
@@ -352,16 +343,15 @@ typedef struct
 // RETURN_NOT_FOUND also when there is no /arm-io/ans or no /arm-io/sart-ans,
 // when one of them has no "reg", or /arm-io/ans has no "interrupts" or no
 // "nvme-interrupt-idx".
-// RETURN_INVALID_PARAMETER also when a "reg" has no entry where one is read, an
-// entry read is of size 0 or wraps around the address space, "interrupts" is not
-// a whole number of 32-bit values, or "nvme-interrupt-idx" names a mailbox line
-// or a value past the last.
+// RETURN_INVALID_PARAMETER also when a "reg" has no entry where one is read,
+// "interrupts" is not a whole number of 32-bit values, or "nvme-interrupt-idx"
+// names a mailbox line or a value past the last.
 //
 RETURN_STATUS AppleGetAns(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_ANS *Ans);
 
 //
 // SiliconNT: the version of the SART of the disk controller, which says how its
-// registers are laid out (SiliconNT docs/findings/0071, conclusion 32):
+// registers are laid out (SiliconNT docs/findings/0071):
 // "sart-version" of /arm-io/sart-ans, or 0 when that is missing and the node is
 // compatible with "sart,t8015" (m1n1 v1.9.9, src/sart.c, sart_init()). The value
 // is passed on as the tree has it: the driver refuses a version it does not know.
@@ -376,13 +366,13 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 
 //
 // SiliconNT: the controller's register in the power manager, the one a driver
-// resets the controller with (SiliconNT docs/findings/0071, conclusion 31). Four
+// resets the controller with (SiliconNT docs/findings/0071). Four
 // bytes. Only its address: nothing here reads or writes it. Found the way m1n1
 // v1.9.9 finds it for pmgr_reset() (src/pmgr.c, src/pmgr.h, src/nvme.c):
 //
 //   The power manager is /arm-io/pmgr, or /arm-io/pmgr-child when /arm-io/pmgr is
 //   compatible with "pmgr2,arch". Its "devices" is a table of 48-byte entries;
-//   the controller's entry is the one named "ANS", or else "ANS2" (16 bytes, the
+//   the controller's entry is the first one named "ANS", or else "ANS2" (16 bytes, the
 //   name at byte 32), without the flag "virtual" (0x10 in byte 0). Its register
 //   group is entry psreg_idx (byte 11) of "ps-regs", three 32-bit values each: an
 //   entry of the power manager's "reg" and an offset into it. The register is
@@ -401,13 +391,9 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 // RETURN_NOT_FOUND          No power manager node; it has no "reg", no "devices",
 //                           or neither "ps-regs" nor "ps-groups" with a value; no
 //                           entry named "ANS" or "ANS2".
-// RETURN_UNSUPPORTED        Entries named "ANS" and "ANS2" both: which of them
-//                           is the controller is not known.
 // RETURN_INVALID_PARAMETER  "devices", "ps-regs" or "clock-gates" is not a whole
 //                           number of entries; the entry's group is not in the
-//                           table, or names an entry past the end of "reg"; the
-//                           register (die 0's) is not inside that "reg" entry, or
-//                           its four bytes wrap around the address space.
+//                           table, or names an entry past the end of "reg".
 //
 RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, OUT APPLE_MMIO_RANGE *Pmgr);
 
@@ -422,7 +408,7 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
 //         last. A range that overlaps an entry of "reg" of the power manager
 //         (/arm-io/pmgr, and /arm-io/pmgr-child where there is one) is marked: it
 //         is not the device's own. So is an entry of "reg" of size 0: it describes
-//         no register (SiliconNT docs/findings/0095, "决定", 2026-11-24).
+//         no register (SiliconNT docs/findings/0095).
 // Lines   AIC numbers, in the same order of nodes, each in the order of "interrupts".
 //
 // The strings point to constants of the library.
@@ -478,9 +464,8 @@ typedef struct
 //
 // RETURN_NOT_FOUND          One of the nodes, its "reg" or its "interrupts" is
 //                           missing; or what AppleGetUartBase() needs of /arm-io.
-// RETURN_INVALID_PARAMETER  A "reg" is not one or more whole entries, or one of
-//                           them wraps around the address space; an "interrupts"
-//                           is not one or more 32-bit values.
+// RETURN_INVALID_PARAMETER  A "reg" is not one or more whole entries; an
+//                           "interrupts" is not one or more 32-bit values.
 // RETURN_UNSUPPORTED        More ranges or lines than there is room for.
 //
 // Device->SramStatus when the device is read and the SRAM is not:
@@ -499,7 +484,7 @@ RETURN_STATUS AppleGetMtp(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Devi
 //
 // The statuses are those of AppleGetMtp(). SramStatus: RETURN_NOT_FOUND without the
 // node or one of the two properties, RETURN_INVALID_PARAMETER when one is not 8
-// bytes long, the size is 0 or the region wraps around, RETURN_UNSUPPORTED as above.
+// bytes long, RETURN_UNSUPPORTED as above.
 //
 RETURN_STATUS AppleGetSmc(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_DEVICE *Device);
 

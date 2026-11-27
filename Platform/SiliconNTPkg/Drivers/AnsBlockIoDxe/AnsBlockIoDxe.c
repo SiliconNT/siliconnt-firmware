@@ -1,60 +1,19 @@
 /** @file
   The internal disk of an Apple silicon Mac, for the firmware: every namespace
-  the controller has, read and written, polled.
+  the controller has, read and written, polled. What it is for, and how the
+  controller is brought up, handed over and given up after an error: SiliconNT
+  docs/design/internal-disk.md.
 
-  The disk controller (ANS) is driven by the core of siliconnt-drivers
-  (ans/core), the same code the Windows driver runs; this file and AnsEnv.c are
-  the firmware's side of it. What the firmware does with the disk and why:
-  SiliconNT docs/findings/0086.
+  The controller is driven by the core of siliconnt-drivers (ans/core), the same
+  code the Windows driver runs; this file and AnsEnv.c are the firmware's side of
+  it.
 
-  At load    The controller is read from the device tree the way the ACPI
-             node is (AppleGetAns(), AppleGetAnsSartVersion(),
-             AppleGetAnsPmgr()) and brought up. Without a controller in the
-             tree, or when it does not come up, nothing is published and the
-             driver unloads; the core tries a failed start again itself, the
-             driver does not. Otherwise every namespace the core can read and
-             write gets a handle of its own with EFI_BLOCK_IO_PROTOCOL and a
-             device path that is the same on every boot, VenHw(<this driver's
-             GUID>)/NVMe(<namespace>,<its EUI-64>); the partition and FAT
-             drivers take it from there. A namespace the core cannot use
-             (metadata, end-to-end protection, an odd block size) is left out
-             and the log says so.
-  Reads and writes
-             Split into commands as large as the controller takes (its MDTS, at
-             most what the core can describe, 2 MiB: ans_info.max_transfer),
-             one at a time. Each goes through DmaMap() and DmaUnmap() of
-             NonCoherentDmaLib: for a read MapOperationBusMasterWrite, whose
-             unmap invalidates the data cache over the memory the disk wrote
-             (DC IVAC) before the data is handed on (SiliconNT findings/0063,
-             conclusion 33); for a write MapOperationBusMasterRead, whose map
-             writes the data cache over the buffer back first. The completion is
-             polled with ans_isr() and ans_mbox_service().
-             A request is done at TPL_NOTIFY, from its first command to the
-             end: what resets the machine from an event (the watchdog, the
-             terminal's key sequence) waits for it.
-  Flush      FlushBlocks() sends an NVMe flush of its namespace and waits for
-             it. The media says WriteCaching when the controller has a volatile
-             write cache.
-  Reset      Reset() does nothing and succeeds; it fails when the controller is
-             not up any more.
-  A command that does not complete
-             When the time is up or the core stops talking to the coprocessor,
-             the controller is brought down the normal way (ans_stop()) before
-             the command's memory is unmapped: the controller does not touch it
-             afterwards, and it can still be started again, by the Windows
-             driver. The disk then fails every request until the next boot.
-  ExitBootServices
-             Every namespace is flushed, then the controller is brought down
-             (ans_stop()) for the next owner, the Windows driver. Windows's boot
-             loader writes without flushing (findings/0090, conclusion 16), so
-             this flush is what puts its writes on the disk. Nothing is
-             allocated or freed there: the environment keeps the device memory
-             (AnsEnv.h), and waits spin on the generic timer.
-  ResetSystem()
-             The same, from a reset notification (EFI_RESET_NOTIFICATION_PROTOCOL),
-             as MdeModulePkg's NvmExpressDxe has one. The notifications are only
-             called before ExitBootServices; after it the controller is the
-             operating system's.
+  Every namespace the core can use gets a handle with EFI_BLOCK_IO_PROTOCOL and
+  the device path VenHw(<this driver's GUID>)/NVMe(<namespace>,<its EUI-64>). A
+  read or write is split into commands of at most ans_info.max_transfer bytes,
+  sent one at a time at TPL_NOTIFY. Each goes through DmaMap() and DmaUnmap() of
+  NonCoherentDmaLib, which clean the cache over a write's buffer and invalidate
+  it over a read's.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -77,13 +36,6 @@
 #include "AnsEnv.h"
 
 //
-// max_transfer 0 in the configuration, ans_info.max_transfer
-//
-#if ANS_CORE_API_VERSION < 3
-  #error "the core of siliconnt-drivers is too old for this driver"
-#endif
-
-//
 // One command at a time, always with the same tag
 //
 #define ANS_DISK_IO_DEPTH  1
@@ -102,8 +54,7 @@
 
 //
 // The first piece of a transfer must be 4-byte aligned (the PRP rule,
-// ans_core.h). That is all a write needs, which DmaMap() never bounces; a read
-// into a buffer that is not aligned to a cache line it bounces through one that is.
+// ans_core.h)
 //
 #define ANS_DISK_IO_ALIGN  4
 
@@ -135,7 +86,7 @@ typedef struct {
 #define ANS_DISK_NAMESPACE_FROM_BLOCK_IO(a)  CR (a, ANS_DISK_NAMESPACE, BlockIo, ANS_DISK_NAMESPACE_SIGNATURE)
 
 //
-// The controller
+// The controller. Its state is Env.State.
 //
 struct ANS_DISK {
   struct ans_env        Env;
@@ -143,7 +94,6 @@ struct ANS_DISK {
   EFI_EVENT             ExitBootServicesEvent;
   ANS_DISK_NAMESPACE    *Namespaces;
   UINTN                 NamespaceCount;
-  BOOLEAN               InRequest;    // between AnsDiskEnter() and AnsDiskLeave()
 
   //
   // The command in flight: set by AnsDiskDone()
@@ -173,35 +123,6 @@ STATIC CONST ANS_DISK_DEVICE_PATH  mAnsDiskDevicePath = {
 STATIC ANS_DISK  mAnsDisk;
 
 /**
-  Around every request: one caller in the core at a time, and no event while there
-  is one. The TPL is TPL_NOTIFY, not TPL_CALLBACK, for the events that call
-  ResetSystem(): AnsDiskResetNotify() needs the core to itself.
-**/
-STATIC
-EFI_TPL
-AnsDiskEnter (
-  IN OUT ANS_DISK  *Disk
-  )
-{
-  EFI_TPL  OldTpl;
-
-  OldTpl          = gBS->RaiseTPL (TPL_NOTIFY);
-  Disk->InRequest = TRUE;
-  return OldTpl;
-}
-
-STATIC
-VOID
-AnsDiskLeave (
-  IN OUT ANS_DISK  *Disk,
-  IN     EFI_TPL   OldTpl
-  )
-{
-  Disk->InRequest = FALSE;
-  gBS->RestoreTPL (OldTpl);
-}
-
-/**
   Called from ans_isr() for the command that completed.
 **/
 STATIC
@@ -214,12 +135,7 @@ AnsDiskDone (
 {
   ANS_DISK  *Disk;
 
-  Disk = ctx;
-  if (tag != ANS_DISK_TAG) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: completion for tag %u, which was not sent\n", tag));
-    return;
-  }
-
+  Disk                = ctx;
   Disk->CommandDone   = TRUE;
   Disk->CommandStatus = status;
 }
@@ -228,7 +144,7 @@ AnsDiskDone (
   Waits for the command just handed to the controller. When it does not
   complete, because the time is up or the core stopped (the coprocessor crashed,
   or the conversation with it failed), the controller is brought down before
-  this returns: it no longer touches the command's memory.
+  this returns, and the disk is AnsDiskDown from then on.
 
   @param[in]  What  What the command is, for the log.
 
@@ -245,27 +161,18 @@ AnsDiskWait (
   UINT32          Waited;
   enum ans_state  State;
 
-  for (Waited = 0; ; Waited += ANS_DISK_POLL_US) {
-    ans_isr (&Disk->Core, AnsDiskDone, Disk);
-    ans_mbox_service (&Disk->Core);
-    if (Disk->CommandDone) {
-      break;
-    }
-
+  for (Waited = 0; !Disk->CommandDone; Waited += ANS_DISK_POLL_US) {
     State = ans_get_state (&Disk->Core);
-    if (State != ANS_READY) {
-      DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: the controller failed during a %a (state %u), bringing it down\n", What, (UINT32)State));
+    if ((State != ANS_READY) || (Waited >= ANS_DISK_TIMEOUT_US)) {
+      DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: %a not done after %u us (core state %u), bringing the controller down\n", What, Waited, (UINT32)State));
       ans_stop (&Disk->Core);
-      return EFI_DEVICE_ERROR;
-    }
-
-    if (Waited >= ANS_DISK_TIMEOUT_US) {
-      DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: %a not done in %u us, bringing the controller down\n", What, Waited));
-      ans_stop (&Disk->Core);
+      Disk->Env.State = AnsDiskDown;
       return EFI_DEVICE_ERROR;
     }
 
     MicroSecondDelay (ANS_DISK_POLL_US);
+    ans_isr (&Disk->Core, AnsDiskDone, Disk);
+    ans_mbox_service (&Disk->Core);
   }
 
   if (Disk->CommandStatus != 0) {
@@ -277,12 +184,8 @@ AnsDiskWait (
 }
 
 /**
-  One read or write handed to the controller: at most Bytes bytes at Lba, a
-  whole number of blocks and at most what the controller takes. *Done is how many
-  bytes were moved: Bytes, or fewer when DmaMap() maps only part of the buffer.
-
-  @retval EFI_SUCCESS       *Done bytes were moved.
-  @retval EFI_DEVICE_ERROR  Nothing was moved; the log says why.
+  One read or write handed to the controller and waited for: Bytes bytes at Lba,
+  a whole number of blocks and at most what the controller takes.
 **/
 STATIC
 EFI_STATUS
@@ -291,52 +194,39 @@ AnsDiskTransferOnce (
   IN     BOOLEAN             Write,
   IN     EFI_LBA             Lba,
   IN     UINTN               Bytes,
-  IN OUT VOID                *Buffer,
-  OUT    UINTN               *Done
+  IN OUT VOID                *Buffer
   )
 {
   ANS_DISK              *Disk;
   CONST CHAR8           *What;
   EFI_STATUS            Status;
-  EFI_STATUS            UnmapStatus;
-  UINTN                 Mapped;
   EFI_PHYSICAL_ADDRESS  Device;
   VOID                  *Mapping;
   struct ans_segment    Segment;
   struct ans_rw         Rw;
   int                   Result;
 
-  Disk  = Ns->Disk;
-  What  = Write ? "write" : "read";
-  *Done = 0;
+  Disk = Ns->Disk;
+  What = Write ? "write" : "read";
 
-  Mapped  = Bytes;
-  Device  = 0;
-  Mapping = NULL;
-  Status  = DmaMap (Write ? MapOperationBusMasterRead : MapOperationBusMasterWrite, Buffer, &Mapped, &Device, &Mapping);
+  Status = DmaMap (Write ? MapOperationBusMasterRead : MapOperationBusMasterWrite, Buffer, &Bytes, &Device, &Mapping);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: DmaMap of 0x%lx bytes at %p for a %a failed: %r\n", (UINT64)Bytes, Buffer, What, Status));
     return EFI_DEVICE_ERROR;
   }
 
   ZeroMem (&Rw, sizeof (Rw));
-  Rw.write  = Write;
-  Rw.nsid   = Ns->NamespaceId;
-  Rw.lba    = Lba;
-  Rw.blocks = (UINT32)(MIN (Mapped, Bytes) / Ns->Media.BlockSize);
-  Rw.segs   = &Segment;
-  Rw.nsegs  = 1;
-  if (Rw.blocks == 0) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: DmaMap maps 0x%lx bytes at %p, less than a block\n", (UINT64)Mapped, Buffer));
-    DmaUnmap (Mapping);
-    return EFI_DEVICE_ERROR;
-  }
+  Rw.write     = Write;
+  Rw.nsid      = Ns->NamespaceId;
+  Rw.lba       = Lba;
+  Rw.blocks    = (UINT32)(Bytes / Ns->Media.BlockSize);
+  Rw.segs      = &Segment;
+  Rw.nsegs     = 1;
+  Segment.addr = Device;
+  Segment.len  = Bytes;
 
-  Segment.addr        = Device;
-  Segment.len         = Rw.blocks * Ns->Media.BlockSize;
-  Disk->CommandDone   = FALSE;
-  Disk->CommandStatus = 0;
-  Result              = ans_rw (&Disk->Core, ANS_DISK_TAG, &Rw);
+  Disk->CommandDone = FALSE;
+  Result            = ans_rw (&Disk->Core, ANS_DISK_TAG, &Rw);
   if (Result != ANS_OK) {
     DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: %a of %u blocks at %lu of namespace %u refused (%d)\n", What, Rw.blocks, Lba, Ns->NamespaceId, Result));
     DmaUnmap (Mapping);
@@ -348,63 +238,15 @@ AnsDiskTransferOnce (
   //
   // For a read, here the cache lines over what the disk wrote are invalidated
   //
-  UnmapStatus = DmaUnmap (Mapping);
-
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: the %a was of %u blocks at %lu of namespace %u\n", What, Rw.blocks, Lba, Ns->NamespaceId));
-    return Status;
-  }
-
-  if (EFI_ERROR (UnmapStatus)) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: DmaUnmap after a %a failed: %r\n", What, UnmapStatus));
-    return EFI_DEVICE_ERROR;
-  }
-
-  *Done = Segment.len;
-  return EFI_SUCCESS;
-}
-
-/**
-  BufferSize bytes from Lba on, split into commands the controller takes. The
-  arguments have been checked.
-**/
-STATIC
-EFI_STATUS
-AnsDiskTransfer (
-  IN     ANS_DISK_NAMESPACE  *Ns,
-  IN     BOOLEAN             Write,
-  IN     EFI_LBA             Lba,
-  IN     UINTN               BufferSize,
-  IN OUT UINT8               *Buffer
-  )
-{
-  EFI_STATUS  Status;
-  UINTN       MaxBytes;
-  UINTN       Done;
-
-  if (ans_get_state (&Ns->Disk->Core) != ANS_READY) {
-    return EFI_DEVICE_ERROR;
-  }
-
-  MaxBytes = ans_get_info (&Ns->Disk->Core)->max_transfer / Ns->Media.BlockSize * Ns->Media.BlockSize;
-  while (BufferSize > 0) {
-    Status = AnsDiskTransferOnce (Ns, Write, Lba, MIN (BufferSize, MaxBytes), Buffer, &Done);
-    if (EFI_ERROR (Status)) {
-      return Status;
-    }
-
-    Lba        += Done / Ns->Media.BlockSize;
-    Buffer     += Done;
-    BufferSize -= Done;
-  }
-
-  return EFI_SUCCESS;
+  DmaUnmap (Mapping);
+  return Status;
 }
 
 /**
   ReadBlocks() and WriteBlocks(): the arguments are checked in the order of
   MdeModulePkg's NvmExpressDxe (NvmeBlockIoReadBlocks(),
-  NvmeBlockIoWriteBlocks()).
+  NvmeBlockIoWriteBlocks()), then the transfer is split into commands the
+  controller takes.
 **/
 STATIC
 EFI_STATUS
@@ -418,7 +260,9 @@ AnsDiskBlocks (
   )
 {
   ANS_DISK_NAMESPACE  *Ns;
-  UINTN               Blocks;
+  UINT8               *Next;
+  UINTN               MaxBytes;
+  UINTN               Bytes;
   EFI_TPL             OldTpl;
   EFI_STATUS          Status;
 
@@ -440,8 +284,7 @@ AnsDiskBlocks (
     return EFI_BAD_BUFFER_SIZE;
   }
 
-  Blocks = BufferSize / Ns->Media.BlockSize;
-  if ((Lba > Ns->Media.LastBlock) || (Blocks - 1 > Ns->Media.LastBlock - Lba)) {
+  if ((Lba > Ns->Media.LastBlock) || (BufferSize / Ns->Media.BlockSize - 1 > Ns->Media.LastBlock - Lba)) {
     return EFI_INVALID_PARAMETER;
   }
 
@@ -449,9 +292,24 @@ AnsDiskBlocks (
     return EFI_INVALID_PARAMETER;
   }
 
-  OldTpl = AnsDiskEnter (Ns->Disk);
-  Status = AnsDiskTransfer (Ns, Write, Lba, BufferSize, Buffer);
-  AnsDiskLeave (Ns->Disk, OldTpl);
+  OldTpl   = gBS->RaiseTPL (TPL_NOTIFY);
+  Status   = EFI_SUCCESS;
+  Next     = Buffer;
+  MaxBytes = ans_get_info (&Ns->Disk->Core)->max_transfer / Ns->Media.BlockSize * Ns->Media.BlockSize;
+  while (BufferSize > 0 && !EFI_ERROR (Status)) {
+    if (Ns->Disk->Env.State != AnsDiskReady) {
+      Status = EFI_DEVICE_ERROR;
+      break;
+    }
+
+    Bytes       = MIN (BufferSize, MaxBytes);
+    Status      = AnsDiskTransferOnce (Ns, Write, Lba, Bytes, Next);
+    Lba        += Bytes / Ns->Media.BlockSize;
+    Next       += Bytes;
+    BufferSize -= Bytes;
+  }
+
+  gBS->RestoreTPL (OldTpl);
   return Status;
 }
 
@@ -484,7 +342,7 @@ AnsDiskWriteBlocks (
 }
 
 /**
-  A flush of one namespace, waited for.
+  A flush of one namespace, waited for. The controller is up.
 **/
 STATIC
 EFI_STATUS
@@ -495,13 +353,8 @@ AnsDiskFlush (
 {
   int  Result;
 
-  if (ans_get_state (&Disk->Core) != ANS_READY) {
-    return EFI_DEVICE_ERROR;
-  }
-
-  Disk->CommandDone   = FALSE;
-  Disk->CommandStatus = 0;
-  Result              = ans_flush (&Disk->Core, ANS_DISK_TAG, NamespaceId);
+  Disk->CommandDone = FALSE;
+  Result            = ans_flush (&Disk->Core, ANS_DISK_TAG, NamespaceId);
   if (Result != ANS_OK) {
     DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: flush of namespace %u refused (%d)\n", NamespaceId, Result));
     return EFI_DEVICE_ERROR;
@@ -523,12 +376,15 @@ AnsDiskFlushBlocks (
 
   Ns = ANS_DISK_NAMESPACE_FROM_BLOCK_IO (This);
 
-  OldTpl = AnsDiskEnter (Ns->Disk);
-  Status = AnsDiskFlush (Ns->Disk, Ns->NamespaceId);
-  AnsDiskLeave (Ns->Disk, OldTpl);
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  Status = Ns->Disk->Env.State == AnsDiskReady ? AnsDiskFlush (Ns->Disk, Ns->NamespaceId) : EFI_DEVICE_ERROR;
+  gBS->RestoreTPL (OldTpl);
   return Status;
 }
 
+/**
+  Does nothing; fails when the controller is not up any more.
+**/
 STATIC
 EFI_STATUS
 EFIAPI
@@ -540,13 +396,14 @@ AnsDiskReset (
   ANS_DISK_NAMESPACE  *Ns;
 
   Ns = ANS_DISK_NAMESPACE_FROM_BLOCK_IO (This);
-  return ans_get_state (&Ns->Disk->Core) == ANS_READY ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+  return Ns->Disk->Env.State == AnsDiskReady ? EFI_SUCCESS : EFI_DEVICE_ERROR;
 }
 
 /**
-  Flushes every namespace and brings the controller down for the next owner, at
-  once and for good. Allocates and frees nothing; the environment keeps the device
-  memory. Does nothing when it was done before.
+  Flushes every namespace, one after the other, and brings the controller down
+  for the next owner, the Windows driver. Allocates and frees nothing; the
+  environment keeps the device memory. Does nothing when the controller is down
+  already.
 **/
 STATIC
 VOID
@@ -557,17 +414,20 @@ AnsDiskShutDown (
 {
   UINTN  Index;
 
-  if (Disk->Env.Exiting) {
+  if (Disk->Env.State != AnsDiskReady) {
     return;
   }
 
-  Disk->Env.Exiting = TRUE;
   DEBUG ((DEBUG_INFO, "AnsBlockIoDxe: %a, flushing the disk and bringing the disk controller down\n", Why));
-  for (Index = 0; Index < Disk->NamespaceCount; Index++) {
+  Disk->Env.State = AnsDiskHandingOver;
+  for (Index = 0; Index < Disk->NamespaceCount && Disk->Env.State == AnsDiskHandingOver; Index++) {
     AnsDiskFlush (Disk, Disk->Namespaces[Index].NamespaceId);
   }
 
-  ans_stop (&Disk->Core);
+  if (Disk->Env.State == AnsDiskHandingOver) {
+    ans_stop (&Disk->Core);
+    Disk->Env.State = AnsDiskDown;
+  }
 }
 
 /**
@@ -585,12 +445,9 @@ AnsDiskExitBootServices (
 }
 
 /**
-  ResetSystem() before ExitBootServices, called at any TPL. Nothing else runs until
-  this is done: a second reset from an event must not find the core half way.
-
-  A request cannot be under way, as it keeps TPL_NOTIFY and nothing above that
-  resets the machine. Should it be all the same, the core is not to be entered a
-  second time and the disk is left as it is.
+  ResetSystem() before ExitBootServices, called at any TPL; no request is under
+  way, as a request keeps TPL_NOTIFY and nothing above that resets the machine.
+  Nothing else runs until this is done.
 **/
 STATIC
 VOID
@@ -605,12 +462,7 @@ AnsDiskResetNotify (
   EFI_TPL  OldTpl;
 
   OldTpl = gBS->RaiseTPL (TPL_HIGH_LEVEL);
-  if (mAnsDisk.InRequest) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: ResetSystem in the middle of a request, the disk is not flushed\n"));
-  } else {
-    AnsDiskShutDown (&mAnsDisk, "ResetSystem");
-  }
-
+  AnsDiskShutDown (&mAnsDisk, "ResetSystem");
   gBS->RestoreTPL (OldTpl);
 }
 
@@ -803,51 +655,6 @@ AnsDiskFindNamespaces (
 }
 
 /**
-  Takes back the protocols of the namespaces published so far. A namespace whose
-  protocols cannot be taken back keeps its handle.
-
-  @retval TRUE   All of them are taken back.
-  @retval FALSE  Some are still published.
-**/
-STATIC
-BOOLEAN
-AnsDiskUnpublish (
-  IN OUT ANS_DISK  *Disk
-  )
-{
-  ANS_DISK_NAMESPACE  *Ns;
-  UINTN               Index;
-  EFI_STATUS          Status;
-  BOOLEAN             All;
-
-  All = TRUE;
-  for (Index = 0; Index < Disk->NamespaceCount; Index++) {
-    Ns = &Disk->Namespaces[Index];
-    if (Ns->Handle == NULL) {
-      continue;
-    }
-
-    Status = gBS->UninstallMultipleProtocolInterfaces (
-                    Ns->Handle,
-                    &gEfiDevicePathProtocolGuid,
-                    &Ns->DevicePath,
-                    &gEfiBlockIoProtocolGuid,
-                    &Ns->BlockIo,
-                    NULL
-                    );
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot take back the protocols of namespace %u: %r\n", Ns->NamespaceId, Status));
-      All = FALSE;
-      continue;
-    }
-
-    Ns->Handle = NULL;
-  }
-
-  return All;
-}
-
-/**
   Brings the controller down and forgets the namespaces, after a failure to
   publish them.
 **/
@@ -865,6 +672,7 @@ AnsDiskForget (
 
 /**
   Has AnsDiskExitBootServices() and AnsDiskResetNotify() called, both or neither.
+  The depex makes sure EFI_RESET_NOTIFICATION_PROTOCOL is there.
 **/
 STATIC
 EFI_STATUS
@@ -876,10 +684,7 @@ AnsDiskWatch (
   EFI_STATUS  Status;
 
   Status = gBS->LocateProtocol (&gEfiResetNotificationProtocolGuid, NULL, (VOID **)Reset);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: no EFI_RESET_NOTIFICATION_PROTOCOL: %r\n", Status));
-    return Status;
-  }
+  ASSERT_EFI_ERROR (Status);
 
   Status = gBS->CreateEventEx (
                   EVT_NOTIFY_SIGNAL,
@@ -904,14 +709,37 @@ AnsDiskWatch (
 }
 
 /**
+  Takes back the protocols of the first Count namespaces.
+**/
+STATIC
+VOID
+AnsDiskUnpublish (
+  IN OUT ANS_DISK  *Disk,
+  IN     UINTN     Count
+  )
+{
+  ANS_DISK_NAMESPACE  *Ns;
+  UINTN               Index;
+  EFI_STATUS          Status;
+
+  for (Index = 0; Index < Count; Index++) {
+    Ns     = &Disk->Namespaces[Index];
+    Status = gBS->UninstallMultipleProtocolInterfaces (
+                    Ns->Handle,
+                    &gEfiDevicePathProtocolGuid,
+                    &Ns->DevicePath,
+                    &gEfiBlockIoProtocolGuid,
+                    &Ns->BlockIo,
+                    NULL
+                    );
+    ASSERT_EFI_ERROR (Status);
+  }
+}
+
+/**
   Brings the controller up and publishes its namespaces: the flush and stop at
   ExitBootServices and at a reset first, then the protocols. Publishes nothing when
-  any step fails, and the controller is down again then; except when the protocols
-  of a namespace cannot be taken back after those of another could not be
-  installed. Then, as NvmExpressDxe does with a namespace it cannot take back, that
-  namespace stays usable: the controller, the memory, the flush and stop at
-  ExitBootServices and at a reset stay, and so does the driver, which an error
-  would have unloaded from under them.
+  any step fails, and the controller is down again then.
 **/
 STATIC
 EFI_STATUS
@@ -956,12 +784,7 @@ AnsDiskPublish (
                     );
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: cannot install the protocols of namespace %u: %r\n", Ns->NamespaceId, Status));
-      Ns->Handle = NULL;
-      if (!AnsDiskUnpublish (Disk)) {
-        DEBUG ((DEBUG_ERROR, "AnsBlockIoDxe: namespaces stay published, so does the controller\n"));
-        return EFI_SUCCESS;
-      }
-
+      AnsDiskUnpublish (Disk, Index);
       Reset->UnregisterResetNotify (Reset, AnsDiskResetNotify);
       gBS->CloseEvent (Disk->ExitBootServicesEvent);
       AnsDiskForget (Disk);

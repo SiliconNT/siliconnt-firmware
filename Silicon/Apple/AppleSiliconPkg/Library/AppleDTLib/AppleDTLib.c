@@ -404,46 +404,26 @@ RETURN_STATUS AppleGetBootRamdisk(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Ba
 RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_GIC *Table)
 {
     struct memmap Entry;
-    RETURN_STATUS Status;
     CONST UINT32  *Words;
-    UINT32        Index;
 
     ZeroMem(Table, sizeof(*Table));
 
-    Status = ReadMemoryMapEntry(Info, "AICToGIC", &Entry);
-    Table->Base = Entry.addr;
-    Table->Size = Entry.size;
-    if(RETURN_ERROR(Status))
+    if(RETURN_ERROR(ReadMemoryMapEntry(Info, "AICToGIC", &Entry)))
     {
-        return Status;
-    }
-
-    // The header must be there before it can be read
-    if((Entry.addr & EFI_PAGE_MASK) != 0 || Entry.size < 2 * sizeof(UINT32) || !InsideMemory(Info, Entry.addr, Entry.size))
-    {
-        return RETURN_INVALID_PARAMETER;
+        return RETURN_NOT_FOUND;
     }
 
     Words          = (CONST UINT32 *)(UINTN)Entry.addr;
+    Table->Base    = Entry.addr;
+    Table->Size    = Entry.size;
     Table->Version = Words[0];
-    Table->Count   = Words[1];
     if(Table->Version != APPLE_AIC_TO_GIC_VERSION)
     {
         return RETURN_INCOMPATIBLE_VERSION;
     }
-    if(Table->Count > APPLE_AIC_TO_GIC_MAX_COUNT || Entry.size != 2 * sizeof(UINT32) + (UINT64)Table->Count * sizeof(UINT32))
-    {
-        return RETURN_BAD_BUFFER_SIZE;
-    }
-    for(Index = 1; Index < Table->Count; Index++)
-    {
-        if(Words[2 + Index] <= Words[2 + Index - 1])
-        {
-            return RETURN_COMPROMISED_DATA;
-        }
-    }
 
-    Table->Aic = &Words[2];
+    Table->Count = Words[1];
+    Table->Aic   = &Words[2];
     return RETURN_SUCCESS;
 }
 
@@ -697,12 +677,6 @@ RETURN_STATUS AppleGetUartBase(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base)
     return RETURN_SUCCESS;
 }
 
-// A range ACPI can describe: not empty, its last byte inside the address space
-STATIC BOOLEAN UsableRange(IN CONST APPLE_MMIO_RANGE *Range)
-{
-    return Range->Size != 0 && Range->Size - 1 <= MAX_UINT64 - Range->Base;
-}
-
 RETURN_STATUS AppleGetAns(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_ANS *Ans)
 {
     ARM_IO        Io;
@@ -751,10 +725,6 @@ RETURN_STATUS AppleGetAns(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_ANS *Ans)
     if(RETURN_ERROR(Status))
     {
         return Status;
-    }
-    if(!UsableRange(&Found.Nvme) || !UsableRange(&Found.Coprocessor) || !UsableRange(&Found.Sart))
-    {
-        return RETURN_INVALID_PARAMETER;
     }
 
     //
@@ -900,7 +870,6 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
     CONST UINT8      *Groups;
     CONST UINT8      *Devices;
     CONST UINT8      *Device;
-    CONST UINT8      *Other;
     size_t           GroupsLength  = 0;
     size_t           DevicesLength = 0;
     BOOLEAN          ByGroup;
@@ -910,10 +879,7 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
     UINT32           GroupEntry[2];     // an entry of "reg", an offset into it
     UINT64           RegBase;
     UINT64           RegSize;
-    UINT64           Offset;
-    UINT64           DieOffset;
     UINT32           Die;
-    APPLE_MMIO_RANGE Found;
 
     ZeroMem(Pmgr, sizeof(*Pmgr));
 
@@ -947,14 +913,9 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
     // The controller's entry: some machines call it ANS, some ANS2 (m1n1)
     //
     Device = FindPmgrDevice(Devices, DevicesLength / PMGR_DEVICE_SIZE, "ANS");
-    Other  = FindPmgrDevice(Devices, DevicesLength / PMGR_DEVICE_SIZE, "ANS2");
-    if(Device != NULL && Other != NULL)
-    {
-        return RETURN_UNSUPPORTED;
-    }
     if(Device == NULL)
     {
-        Device = Other;
+        Device = FindPmgrDevice(Devices, DevicesLength / PMGR_DEVICE_SIZE, "ANS2");
     }
     if(Device == NULL)
     {
@@ -986,32 +947,14 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
         return Status;
     }
 
-    //
-    // The register: inside its "reg" entry on die 0, nothing wraps around
-    //
-    Offset = (UINT64)GroupEntry[1] + InGroup;
-    if(Offset > RegSize || RegSize - Offset < PMGR_REGISTER_SIZE || RegBase > MAX_UINT64 - Offset)
-    {
-        return RETURN_INVALID_PARAMETER;
-    }
     Status = ReadAnsDie(Info, Ans, &Die);
     if(RETURN_ERROR(Status))
     {
         return Status;
     }
-    DieOffset = Die * PMGR_DIE_OFFSET;
-    if(RegBase + Offset > MAX_UINT64 - DieOffset)
-    {
-        return RETURN_INVALID_PARAMETER;
-    }
-    Found.Base = RegBase + Offset + DieOffset;
-    Found.Size = PMGR_REGISTER_SIZE;
-    if(!UsableRange(&Found))
-    {
-        return RETURN_INVALID_PARAMETER;
-    }
 
-    *Pmgr = Found;
+    Pmgr->Base = RegBase + GroupEntry[1] + InGroup + Die * PMGR_DIE_OFFSET;
+    Pmgr->Size = PMGR_REGISTER_SIZE;
     return RETURN_SUCCESS;
 }
 
@@ -1048,10 +991,10 @@ STATIC RETURN_STATUS ReadU64(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT UINT64
     return RETURN_SUCCESS;
 }
 
-// Two ranges have a byte in common. A range that is empty or wraps around has none.
+// Two ranges have a byte in common. An empty range has none.
 STATIC BOOLEAN Overlap(IN CONST APPLE_MMIO_RANGE *A, IN CONST APPLE_MMIO_RANGE *B)
 {
-    return UsableRange(A) && UsableRange(B) && A->Base <= B->Base + (B->Size - 1) && B->Base <= A->Base + (A->Size - 1);
+    return A->Size != 0 && B->Size != 0 && A->Base <= B->Base + (B->Size - 1) && B->Base <= A->Base + (A->Size - 1);
 }
 
 // How many entries of "reg" a child of /arm-io has; what is left after the last whole one does not count
@@ -1089,16 +1032,12 @@ STATIC BOOLEAN InPowerManager(IN CONST APPLE_BOOT_INFO *Info, IN CONST ARM_IO *I
     return FALSE;
 }
 
-// An entry of "reg" of size 0 is kept and marked; an SRAM of size 0 is not usable
+// An entry of "reg" of size 0 is kept and marked
 STATIC RETURN_STATUS AddRange(IN CONST APPLE_BOOT_INFO *Info, IN CONST ARM_IO *Io, IN OUT APPLE_DEVICE *Device, IN CONST CHAR8 *Block, IN UINT32 Entry, IN CONST APPLE_MMIO_RANGE *Range)
 {
     APPLE_DEVICE_RANGE *Added = &Device->Ranges[Device->RangeCount];
-    BOOLEAN            Empty  = Range->Size == 0 && Entry != APPLE_DEVICE_NO_ENTRY;
+    BOOLEAN            Empty  = Range->Size == 0;
 
-    if(!Empty && !UsableRange(Range))
-    {
-        return RETURN_INVALID_PARAMETER;
-    }
     if(Device->RangeCount == APPLE_DEVICE_MAX_RANGES)
     {
         return RETURN_UNSUPPORTED;
@@ -1233,7 +1172,7 @@ static int CarveoutWalkProperty(void *a, dt_node_t *Node, int Depth, const char 
     }
     CopyMem(&Region.Base, Value, sizeof(UINT64));
     CopyMem(&Region.Size, (UINT8 *)Value + sizeof(UINT64), sizeof(UINT64));
-    if(!UsableRange(&Region) || Walk->Address < Region.Base || Walk->Address - Region.Base >= Region.Size || Overlap(&Region, Walk->Dram))
+    if(Walk->Address < Region.Base || Walk->Address - Region.Base >= Region.Size || Overlap(&Region, Walk->Dram))
     {
         return 0;
     }
@@ -1379,10 +1318,6 @@ RETURN_STATUS AppleGetMmioSpan(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base,
         if(RangeSize == 0)
         {
             continue;
-        }
-        if(RangeSize > MAX_UINT64 - CpuAddress)
-        {
-            return RETURN_INVALID_PARAMETER;
         }
         if(CpuAddress < Lowest)
         {

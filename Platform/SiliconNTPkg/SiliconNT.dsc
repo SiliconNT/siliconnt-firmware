@@ -3,7 +3,7 @@
 #
 #  The firmware runs in EL1 on top of the SiliconNT EL2 layer (m1n1), which emulates
 #  a standard GICv3, forwards the virtual timer as INTID 27, traps WFI and answers
-#  PSCI over HVC. See the SiliconNT repository, docs/DESIGN.md.
+#  PSCI over HVC. See the SiliconNT repository, docs/design/.
 #
 #  Nothing below is a value of one machine. What differs between machines (the
 #  cores, the serial port, the device registers, the number of the chip) is read
@@ -84,7 +84,7 @@
   gArmTokenSpaceGuid.PcdUefiShellDefaultBootEnable|TRUE
 
   #
-  # What the EL2 layer provides (SiliconNT docs/DESIGN.md)
+  # What the EL2 layer provides (SiliconNT docs/design/el2.md)
   #
   # Emulated GICv3
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x5000000000
@@ -213,8 +213,8 @@
   AppleDTLib|AppleSiliconPkg/Library/AppleDTLib/AppleDTLib.inf
 
   # DMA. No device keeps the caches coherent with memory: the library does the
-  # cache maintenance around each transfer (SiliconNT docs/findings/0063,
-  # conclusion 33). There is no IOMMU protocol for its Mu additions to call
+  # cache maintenance around each transfer (SiliconNT docs/findings/0063).
+  # There is no IOMMU protocol for its Mu additions to call
   DmaLib|EmbeddedPkg/Library/NonCoherentDmaLib/NonCoherentDmaLib.inf
   IoMmuLib|MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.inf
 
@@ -300,7 +300,7 @@
   # Processor, interrupt controller, timer
   ArmPkg/Drivers/CpuDxe/CpuDxe.inf
   # The GICv3-only build of the standard driver: it does not look at the GIC field
-  # of ID_AA64PFR0_EL1, which is 0 on the M4 (SiliconNT docs/DESIGN.md, "固件")
+  # of ID_AA64PFR0_EL1, which is 0 on the M4 (SiliconNT docs/design/firmware.md)
   ArmPkg/Drivers/ArmGicDxe/ArmGicV3Dxe.inf
   ArmPkg/Drivers/TimerDxe/TimerDxe.inf
   # What the DXE core of the pinned mu_basecore sleeps through when it is idle; nothing

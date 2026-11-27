@@ -5,8 +5,9 @@
   numbers m1n1 hands over (AppleGetAicToGic(), AppleFindGicInterrupt()).
 
   A node describes the whole device, not what some driver uses of it: all register
-  ranges, the SRAM and all interrupt lines that belong to it alone, and every
-  property of the tree that describes hardware. "memory-names" and "interrupt-names"
+  ranges, the SRAM and all interrupt lines that belong to it alone, and the
+  properties of its nodes and of the nodes below them (DeviceProperties.h).
+  "memory-names" and "interrupt-names"
   in its _DSD name what is in _CRS, in the same order: a driver looks for a name,
   not for a position. What is in and what is not, and why: SiliconNT
   docs/findings/0095.

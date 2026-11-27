@@ -1,10 +1,28 @@
 /** @file
-  The properties of a device's _DSD, copied from the Apple device tree: which
-  properties of which nodes is a table of the caller; what they mean is not looked
-  at. How a value is written, and why so: SiliconNT docs/findings/0095, conclusion 6.
+  The properties of a device's _DSD, copied from the Apple device tree: every
+  property of the device's nodes and of all the nodes below them, but those left
+  out. What a property means is not looked at. How a value is written, and why
+  so: SiliconNT docs/findings/0113.
 
-  The key is "node/property". Integers have 32 bits. What does not fit its type is
-  skipped and listed, the rest is copied all the same.
+  Left out are what is in _CRS ("reg", "interrupts"), what has a meaning only
+  inside the tree ("name", "AAPL,phandle", "device_type", "role",
+  "interrupt-parent", "interrupt-controller", "#address-cells", "#size-cells",
+  "#interrupt-cells"), the memory iBoot gave a coprocessor's firmware
+  ("region-base", "region-size", "segment-names", "segment-ranges", "uuid"), and
+  what the caller names. SiliconNT docs/findings/0095.
+
+  The key is "node/property". The type of a value is read off its shape:
+
+    empty                                     the integer 1
+    one or more strings, each of printable    a string; a package of strings
+    characters, not empty, ended by a zero
+    4 bytes                                   an integer
+    more times 4 bytes                        a package of 32-bit integers
+    anything else                             left out and listed
+
+  A phandle is an integer like any other. A package holds at most
+  DSDT_MAX_ELEMENTS: a longer list of integers goes into several properties, the
+  key of the second with "+1" at its end, of the third with "+2" and so on.
 
   Nothing here calls a firmware service; Test/AcpiTablesHostTest compiles this code
   for the host.
@@ -17,51 +35,11 @@
 
 #include "AcpiTableBuilder.h"
 
-typedef enum {
-  PropertyInteger,    // 4 bytes: an integer
-  PropertyPresent,    // empty: the integer 1
-  PropertyString,     // one string: a string
-  PropertyStrings,    // one or more strings: a package of strings
-  PropertyWords,      // one or more times 4 bytes: a package of integers
-  PropertyList,       // the same; nothing when it is empty
-  PropertyFunction,   // a phandle and one or more times 4 bytes: a package, the name of the node the
-                      // phandle is of, then the integers
-  PropertyStream,     // "iommu-parent", the phandle of a mapper: "iommu-stream", its "reg", an integer
-  PropertyNodeName,   // a phandle: the name of the node it is of, a string
-  PropertyChildren    // not a property of the tree: a package of the names of the node's children;
-                      // nothing without children
-} PROPERTY_TYPE;
-
-//
-// A property of a node. Numbered: not Name but Name and a decimal number, every one
-// there is from 0 to PROPERTY_NUMBER_LIMIT - 1.
-//
-typedef struct {
-  CONST CHAR8      *Name;
-  PROPERTY_TYPE    Type;
-  BOOLEAN          Numbered;
-} PROPERTY_ROW;
-
-#define PROPERTY_NUMBER_LIMIT  64
-
-//
-// The properties of a node; with ChildType not NULL not of the node but of each of
-// its children whose "device_type" that is. A node or a property that is not in the
-// tree is passed over.
-//
-typedef struct {
-  CONST CHAR8           *Path;
-  CONST CHAR8           *ChildType;
-  CONST PROPERTY_ROW    *Rows;
-  UINTN                 RowCount;
-} PROPERTY_NODE;
-
 //
 // A property that is in the tree and not in the _DSD
 //
 typedef enum {
-  PropertySkippedValue,       // the value does not fit the type
-  PropertySkippedReference,   // the node it points to is not there, or lacks what is needed of it
+  PropertySkippedValue,       // the value has none of the shapes
   PropertySkippedRoom         // more than there is room for
 } PROPERTY_SKIPPED_REASON;
 
@@ -88,17 +66,18 @@ typedef struct {
 } DEVICE_PROPERTIES;
 
 /**
-  Adds the properties the tables name, in their order. A package holds at most
-  DSDT_MAX_ELEMENTS: a list of more integers goes into several properties, as many
-  as fit in each, the key of the second with "+1" at its end, of the third with "+2"
-  and so on.
+  Adds the properties of the nodes Paths names and of the nodes below them, in the
+  order of the tree, but those left out and those Excluded names. A path that is
+  not in the tree is passed over.
 **/
 VOID
 CopyProperties (
-  IN     dt_node_t            *Tree,
-  IN     CONST PROPERTY_NODE  *Nodes,
-  IN     UINTN                NodeCount,
-  IN OUT DEVICE_PROPERTIES    *Properties
+  IN     dt_node_t           *Tree,
+  IN     CONST CHAR8 *CONST  *Paths,
+  IN     UINTN               PathCount,
+  IN     CONST CHAR8 *CONST  *Excluded,
+  IN     UINTN               ExcludedCount,
+  IN OUT DEVICE_PROPERTIES   *Properties
   );
 
 /**

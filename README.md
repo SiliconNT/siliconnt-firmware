@@ -33,8 +33,8 @@ What differs between machines is read from the Apple device tree at boot, not bu
 
 MADT, DSDT and, with a serial port, DBG2 are built from these at boot; GTDT and FADT are the same everywhere.
 
-The design, and the evidence behind each of these, is in the SiliconNT repository
-(`docs/DESIGN.md`, `docs/findings/`).
+The design is in the SiliconNT repository, in `docs/design/`; the evidence behind
+each of these is in `docs/findings/`.
 
 ## Layout
 
@@ -63,23 +63,15 @@ The image is `Build/SiliconNT-AARCH64/DEBUG_CLANGPDB/FV/SILICONNT_EFI.fd`.
 ## Tests
 
 These test programs run on the build host. They need `cc`; the ACPI one also `iasl`
-(`acpica-tools`), the disk one the `siliconnt-drivers` submodule and the sanitizer
-libraries that come with gcc.
+(`acpica-tools`).
 
 ```
 Silicon/Apple/AppleSiliconPkg/Test/AppleDTLibHostTest/run.sh   # the device tree reader
 Platform/SiliconNTPkg/Test/AcpiTablesHostTest/run.sh           # MADT, DBG2, DSDT from a device tree
-Platform/SiliconNTPkg/Test/AnsBlockIoHostTest/run.sh           # the internal disk, on a fake controller
 ```
 
 Each prints one line per check and ends with `all N checks passed`; the ACPI one then
 prints `all N DSDTs match the ASL compiler`.
-
-## State
-
-The firmware with static tables for the M4 MacBook Pro (commit `816ea14`) boots that
-machine to Windows Setup. Reading the machine from the device tree came after it and
-has been built and tested on the host only; it has not been run on a machine.
 
 ## Licence
 

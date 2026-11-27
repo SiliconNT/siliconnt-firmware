@@ -101,29 +101,10 @@ STATIC VOID ReserveBootRamdisk(IN CONST APPLE_BOOT_INFO *Info)
 // devices to Windows reads it again. Its memory stays where the loader put it, as
 // boot services data like the device tree: nothing needs it once Windows runs.
 //
-// A table that cannot be used does not stop the entry code. A loader of an older
-// build hands over none, and without a table the firmware describes no device
-// that needs an interrupt and boots as before. So the line says why, and the
-// firmware goes on as if there were no table. The memory is kept all the same
-// when the property names a usable range, so that a later reader finds the same
-// bytes and comes to the same verdict.
+// A loader of an older build hands over no table, or one of another version.
+// Without a table the firmware describes no device that needs an interrupt and
+// boots as before.
 //
-STATIC CONST CHAR8 *AicToGicProblem(IN RETURN_STATUS Status)
-{
-    switch(Status) {
-    case RETURN_INVALID_PARAMETER:
-        return "the entry must be 16 bytes long, start at a page, give at least 8 bytes and lie inside memory";
-    case RETURN_INCOMPATIBLE_VERSION:
-        return "the version is not 1";
-    case RETURN_BAD_BUFFER_SIZE:
-        return "the count is above 988 or the size is not 8 + 4 * count";
-    case RETURN_COMPROMISED_DATA:
-        return "the AIC numbers are not strictly ascending";
-    default:
-        return "unknown";
-    }
-}
-
 STATIC VOID ReserveAicToGic(IN CONST APPLE_BOOT_INFO *Info)
 {
     APPLE_AIC_TO_GIC Table;
@@ -134,25 +115,14 @@ STATIC VOID ReserveAicToGic(IN CONST APPLE_BOOT_INFO *Info)
         DEBUG((EFI_D_INFO | EFI_D_LOAD, "No AIC-to-GIC table: /chosen/memory-map has no AICToGIC entry\n"));
         return;
     }
-    if(Status == RETURN_INVALID_PARAMETER) {
-        DEBUG(
-            (EFI_D_INFO | EFI_D_LOAD | EFI_D_ERROR,
-            "AIC-to-GIC table not used, going on without: base 0x%llx, size 0x%llx: %a (memory 0x%llx, size 0x%llx)\n",
-            Table.Base, Table.Size, AicToGicProblem(Status), Info->BootArgs->phys_base, Info->BootArgs->mem_size));
-        return;
-    }
 
     ReserveLoaderRange(Table.Base, Table.Size, EfiBootServicesData);
 
     if(RETURN_ERROR(Status)) {
         DEBUG(
             (EFI_D_INFO | EFI_D_LOAD | EFI_D_ERROR,
-            "AIC-to-GIC table not used, going on without: base 0x%llx, size 0x%llx, version %u, count %u: %a\n",
-            Table.Base, Table.Size, Table.Version, Table.Count, AicToGicProblem(Status)));
-        return;
-    }
-    if(Table.Count == 0) {
-        DEBUG((EFI_D_INFO | EFI_D_LOAD, "AIC-to-GIC table: 0x%llx, no numbers\n", Table.Base));
+            "AIC-to-GIC table not used, going on without: base 0x%llx, version %u, not %u\n",
+            Table.Base, Table.Version, APPLE_AIC_TO_GIC_VERSION));
         return;
     }
     DEBUG(

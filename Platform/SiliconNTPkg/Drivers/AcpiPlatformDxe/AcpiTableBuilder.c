@@ -11,7 +11,7 @@
 
   What is in them and why (SiliconNT docs):
     - MADT: Parked Address 0, GICD version 3, no ITS, the Redistributors as one
-      discovery range: docs/DESIGN.md. The boot core comes first (ACPI 6.6, GICC
+      discovery range: docs/design/firmware.md. The boot core comes first (ACPI 6.6, GICC
       structure).
     - DBG2: every field follows the table in docs/findings/0010: one device, port
       type serial, subtype 0x000A (Samsung style, the port m1n1 emulates), one
@@ -19,7 +19,7 @@
       0x1000, a non-empty zero-terminated namespace string. The DSDT does not
       describe this port, so the string is ".".
     - DSDT: the processors and the devices Windows drivers drive:
-      docs/DESIGN.md. What the nodes of the devices hold and why: AnsNode.h,
+      docs/design/firmware.md. What the nodes of the devices hold and why: AnsNode.h,
       CoprocessorNode.h.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
@@ -307,8 +307,7 @@ Dbg2Build (
 // IndustryStandard/Acpi10.h.
 //
 // A package has at most 255 elements: more would need VarPackageOp, and Windows
-// stops reading the table where it meets one (SiliconNT docs/findings/0095,
-// conclusion 11).
+// stops reading the table where it meets one (SiliconNT docs/findings/0113).
 //
 
 #define DSDT_REVISION  2    // 64-bit integers
@@ -334,39 +333,6 @@ STATIC CONST UINT8  mDevicePropertiesUuid[16] = {
 #define ADDRESS_FLAG_CONSUMER   BIT0
 #define ADDRESS_FLAG_MIN_FIXED  BIT2
 #define ADDRESS_FLAG_MAX_FIXED  BIT3
-
-// A range a QWORD descriptor can hold: not empty, its last byte inside the address space
-STATIC
-BOOLEAN
-DescribableRange (
-  IN CONST APPLE_MMIO_RANGE  *Range
-  )
-{
-  return Range->Size != 0 && Range->Size - 1 <= MAX_UINT64 - Range->Base;
-}
-
-STATIC
-BOOLEAN
-DescribableDevice (
-  IN CONST DSDT_DEVICE  *Device
-  )
-{
-  UINTN  Index;
-
-  for (Index = 0; Index < Device->MemoryCount; Index++) {
-    if (!DescribableRange (&Device->Memory[Index])) {
-      return FALSE;
-    }
-  }
-
-  for (Index = 0; Index < Device->PropertyCount; Index++) {
-    if (Device->Properties[Index].StringCount + Device->Properties[Index].WordCount > DSDT_MAX_ELEMENTS) {
-      return FALSE;
-    }
-  }
-
-  return Device->PropertyCount <= DSDT_MAX_ELEMENTS;
-}
 
 // Device (XXXX) up to what is in it
 STATIC
@@ -618,22 +584,14 @@ PutDsdtBody (
 STATIC
 BOOLEAN
 DescribableMachine (
-  IN CONST APPLE_CPU    *Cpus,
-  IN UINTN              CpuCount,
-  IN CONST DSDT_DEVICE  *CONST *Devices,
-  IN UINTN              DeviceCount
+  IN CONST APPLE_CPU  *Cpus,
+  IN UINTN            CpuCount
   )
 {
   UINTN  Index;
 
   for (Index = 0; Index < CpuCount; Index++) {
     if (Cpus[Index].Number >= CPU_NUMBER_LIMIT) {
-      return FALSE;
-    }
-  }
-
-  for (Index = 0; Index < DeviceCount; Index++) {
-    if (!DescribableDevice (Devices[Index])) {
       return FALSE;
     }
   }
@@ -651,7 +609,7 @@ DsdtSize (
 {
   AML_WRITER  Writer = { NULL, 0 };
 
-  if (!DescribableMachine (Cpus, CpuCount, Devices, DeviceCount)) {
+  if (!DescribableMachine (Cpus, CpuCount)) {
     return 0;
   }
 
@@ -672,7 +630,7 @@ DsdtBuild (
 {
   AML_WRITER  Writer = { (UINT8 *)Table + sizeof (EFI_ACPI_DESCRIPTION_HEADER), 0 };
 
-  if (!DescribableMachine (Cpus, CpuCount, Devices, DeviceCount)) {
+  if (!DescribableMachine (Cpus, CpuCount)) {
     return RETURN_INVALID_PARAMETER;
   }
 

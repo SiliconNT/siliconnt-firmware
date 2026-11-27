@@ -15,7 +15,7 @@
  * SiliconNT: derived from NT-for-ASi/apple_silicon_platforms_mu (861dcc490c56),
  * Platform/MacBookProEarly2023Pkg/AcpiTables/FADT.aslc.
  *
- * What SiliconNT relies on (docs/DESIGN.md, "提供 PSCI"; docs/findings/0006):
+ * What SiliconNT relies on (docs/design/el2-psci.md; docs/findings/0006):
  *   - major version 6, so that Windows looks at the ARM boot flags;
  *   - PSCI_COMPLIANT and PSCI_USE_HVC both set: Windows calls PSCI with hvc #0;
  *   - Hypervisor Vendor Identity all zero: Windows concludes there is no hypervisor.

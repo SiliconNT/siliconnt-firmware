@@ -83,10 +83,11 @@ Dbg2Build (
   the value depends on Kind:
     DsdtInteger  Integer.
     DsdtString   Strings is the string.
-    DsdtPackage  A package of StringCount strings and after them WordCount integers.
-                 The strings are at Strings one after the other, each ended by a
-                 zero, the integers at Words, 32 bits each, little-endian, not
-                 necessarily aligned.
+    DsdtPackage  A package of StringCount strings, then WordCount integers, then
+                 ByteCount integers. The strings are at Strings one after the
+                 other, each ended by a zero; the first integers at Words, 32 bits
+                 each, little-endian, not necessarily aligned; the others at Bytes,
+                 8 bits each.
   The strings, Key too, are of the characters 0x01-0x7F.
 **/
 typedef enum {
@@ -103,6 +104,8 @@ typedef struct {
   UINTN              StringCount;
   CONST UINT8        *Words;
   UINTN              WordCount;
+  CONST UINT8        *Bytes;
+  UINTN              ByteCount;
 } DSDT_PROPERTY;
 
 // The most elements of a package, and so the most properties of a device

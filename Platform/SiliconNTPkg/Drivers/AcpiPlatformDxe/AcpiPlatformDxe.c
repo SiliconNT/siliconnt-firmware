@@ -119,36 +119,6 @@ PrintRange (
 }
 
 /**
-  The properties of the tree that were left out of a node, and why
-**/
-STATIC
-VOID
-PrintSkipped (
-  IN CONST CHAR8              *Name,
-  IN CONST DEVICE_PROPERTIES  *Properties
-  )
-{
-  CONST SKIPPED_PROPERTY  *Skipped;
-  UINTN                   Index;
-
-  for (Index = 0; Index < MIN (Properties->SkippedCount, DEVICE_MAX_SKIPPED); Index++) {
-    Skipped = &Properties->Skipped[Index];
-    DEBUG ((
-      DEBUG_WARN,
-      "AcpiPlatformDxe: %a without \"%a\", %u bytes in the device tree: %a\n",
-      Name,
-      Skipped->Key,
-      (UINT32)Skipped->Length,
-      Skipped->Reason == PropertySkippedValue ? "they are not a value of any type" : "there is no room for it"
-      ));
-  }
-
-  if (Properties->SkippedCount > DEVICE_MAX_SKIPPED) {
-    DEBUG ((DEBUG_WARN, "AcpiPlatformDxe: %a: %u properties were left out, the first %u of them are listed\n", Name, (UINT32)Properties->SkippedCount, DEVICE_MAX_SKIPPED));
-  }
-}
-
-/**
   What is in the disk controller's node, what was left out of it and why
 **/
 STATIC
@@ -275,8 +245,6 @@ PrintCoprocessorNodeMade (
     Line = &Node->Device.Lines[Index];
     DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: %a interrupt %a-%u AIC %u is GIC %u\n", Name, Line->Block, Line->Entry, Line->Aic, Node->Gsiv[Index]));
   }
-
-  PrintSkipped (Name, &Node->Properties);
 }
 
 /**
@@ -401,7 +369,6 @@ AcpiPlatformEntryPoint (
   if (mAns.Outcome == AnsNodeMade) {
     DescribeAns (BootInfo->DeviceTree, &mAns.Node, &mAnsDevice);
     DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: ANS0, %a: %u properties\n", DSDT_ANS_HID, (UINT32)mAnsDevice.Dsdt.PropertyCount));
-    PrintSkipped ("ANS0", &mAnsDevice.Properties);
     Devices[DeviceCount++] = &mAnsDevice.Dsdt;
   }
 

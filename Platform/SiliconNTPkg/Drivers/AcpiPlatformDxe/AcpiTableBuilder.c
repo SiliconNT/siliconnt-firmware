@@ -468,7 +468,7 @@ PutProperty (
       AmlPutString (Writer, Property->Strings);
       break;
     case DsdtPackage:
-      ValueStart = BeginPackage (Writer, Property->StringCount + Property->WordCount);
+      ValueStart = BeginPackage (Writer, Property->StringCount + Property->WordCount + Property->ByteCount);
       for (Index = 0; Index < Property->StringCount; Index++) {
         AmlPutString (Writer, String);
         String += AsciiStrLen (String) + 1;
@@ -477,6 +477,10 @@ PutProperty (
       for (Index = 0; Index < Property->WordCount; Index++) {
         CopyMem (&Word, Property->Words + Index * sizeof (Word), sizeof (Word));
         AmlPutInteger (Writer, Word);
+      }
+
+      for (Index = 0; Index < Property->ByteCount; Index++) {
+        AmlPutInteger (Writer, Property->Bytes[Index]);
       }
 
       AmlEnd (Writer, ValueStart);

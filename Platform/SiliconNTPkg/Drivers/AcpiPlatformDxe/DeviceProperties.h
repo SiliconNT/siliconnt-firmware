@@ -18,11 +18,13 @@
     characters, not empty, ended by a zero
     4 bytes                                   an integer
     more times 4 bytes                        a package of 32-bit integers
-    anything else                             left out and listed
+    anything else                             a package of its bytes, an integer each
 
   A phandle is an integer like any other. A package holds at most
   DSDT_MAX_ELEMENTS: a longer list of integers goes into several properties, the
-  key of the second with "+1" at its end, of the third with "+2" and so on.
+  key of the second with "+1" at its end, of the third with "+2" and so on. A
+  device has room for DSDT_MAX_ELEMENTS properties and DEVICE_TEXT_SIZE characters
+  of keys and names.
 
   Nothing here calls a firmware service; Test/AcpiTablesHostTest compiles this code
   for the host.
@@ -35,34 +37,17 @@
 
 #include "AcpiTableBuilder.h"
 
-//
-// A property that is in the tree and not in the _DSD
-//
-typedef enum {
-  PropertySkippedValue,       // the value has none of the shapes
-  PropertySkippedRoom         // more than there is room for
-} PROPERTY_SKIPPED_REASON;
-
-typedef struct {
-  CONST CHAR8                *Key;      // "node/property", the property as the tree calls it
-  UINTN                      Length;    // of the value in the tree
-  PROPERTY_SKIPPED_REASON    Reason;
-} SKIPPED_PROPERTY;
-
-#define DEVICE_MAX_SKIPPED  16
-#define DEVICE_TEXT_SIZE    16384
+#define DEVICE_TEXT_SIZE  16384
 
 //
 // The properties point into the tree and into Text, so the structure must not be
 // copied. All 0 is an empty one.
 //
 typedef struct {
-  DSDT_PROPERTY       Properties[DSDT_MAX_ELEMENTS];
-  UINTN               Count;
-  SKIPPED_PROPERTY    Skipped[DEVICE_MAX_SKIPPED];    // the first ones
-  UINTN               SkippedCount;                   // all of them
-  CHAR8               Text[DEVICE_TEXT_SIZE];
-  UINTN               TextUsed;
+  DSDT_PROPERTY    Properties[DSDT_MAX_ELEMENTS];
+  UINTN            Count;
+  CHAR8            Text[DEVICE_TEXT_SIZE];
+  UINTN            TextUsed;
 } DEVICE_PROPERTIES;
 
 /**

@@ -15,8 +15,8 @@
   The node is made only when every register range and every line can be described.
   Otherwise there is no node, the outcome says why, and the rest of the DSDT is as
   without it; one of the two nodes does not depend on the other. A range the power
-  manager shares, an entry of "reg" of size 0, an SRAM that cannot be found and a
-  property whose value does not fit are left out of the node and do not prevent it.
+  manager shares, an entry of "reg" of size 0 and an SRAM that cannot be found are
+  left out of the node and do not prevent it.
 
   Nothing here calls a firmware service: AcpiPlatformDxe.c prints the outcome, and
   Test/AcpiTablesHostTest compiles this code for the host.

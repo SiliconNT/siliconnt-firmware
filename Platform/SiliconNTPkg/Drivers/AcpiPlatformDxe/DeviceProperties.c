@@ -9,6 +9,7 @@
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/DebugLib.h>
 
 //
 // What is left out of every device
@@ -150,18 +151,9 @@ CountStrings (
   return Count;
 }
 
-//
-// What became of a property
-//
-typedef enum {
-  Copied,
-  SkippedValue,
-  SkippedRoom
-} COPY_OUTCOME;
-
-// A value of the tree as a property but for the key. WordCount may be more than a package holds.
+// A value of the tree as a property but for the key. WordCount and ByteCount may be more than a package holds.
 STATIC
-COPY_OUTCOME
+VOID
 ReadValue (
   IN  CONST UINT8    *Value,
   IN  UINTN          Length,
@@ -173,40 +165,30 @@ ReadValue (
   if (Length == 0) {
     Property->Kind    = DsdtInteger;
     Property->Integer = 1;
-    return Copied;
-  }
-
-  if (Strings == 1) {
+  } else if (Strings == 1) {
     Property->Kind        = DsdtString;
     Property->Strings     = (CONST CHAR8 *)Value;
     Property->StringCount = 1;
-    return Copied;
-  }
-
-  if (Strings > 1) {
+  } else if (Strings > 1) {
+    ASSERT (Strings <= DSDT_MAX_ELEMENTS);
     Property->Kind        = DsdtPackage;
     Property->Strings     = (CONST CHAR8 *)Value;
     Property->StringCount = Strings;
-    return Strings <= DSDT_MAX_ELEMENTS ? Copied : SkippedRoom;
-  }
-
-  if (Length == sizeof (UINT32)) {
+  } else if (Length == sizeof (UINT32)) {
     Property->Kind = DsdtInteger;
     CopyMem (&Property->Integer, Value, sizeof (UINT32));
-    return Copied;
-  }
-
-  if (Length % sizeof (UINT32) == 0) {
+  } else if (Length % sizeof (UINT32) == 0) {
     Property->Kind      = DsdtPackage;
     Property->Words     = Value;
     Property->WordCount = Length / sizeof (UINT32);
-    return Copied;
+  } else {
+    Property->Kind      = DsdtPackage;
+    Property->Bytes     = Value;
+    Property->ByteCount = Length;
   }
-
-  return SkippedValue;
 }
 
-// "NodeName/Name", with Part not 0 "NodeName/Name+Part", in Text; NULL when there is no room
+// "NodeName/Name", with Part not 0 "NodeName/Name+Part", in Text
 STATIC
 CONST CHAR8 *
 MakeKey (
@@ -216,25 +198,22 @@ MakeKey (
   IN     UINTN              Part
   )
 {
-  UINTN  Start = Properties->TextUsed;
+  UINTN    Start = Properties->TextUsed;
+  BOOLEAN  Fit;
 
-  if (AddText (Properties, NodeName) && AddText (Properties, "/") && AddText (Properties, Name) &&
-      (Part == 0 || (AddText (Properties, "+") && AddNumber (Properties, Part))) &&
-      EndText (Properties))
-  {
-    return Properties->Text + Start;
-  }
-
-  Properties->TextUsed = Start;
-  return NULL;
+  Fit = AddText (Properties, NodeName) && AddText (Properties, "/") && AddText (Properties, Name) &&
+        (Part == 0 || (AddText (Properties, "+") && AddNumber (Properties, Part))) &&
+        EndText (Properties);
+  ASSERT (Fit);
+  return Properties->Text + Start;
 }
 
 //
-// Adds a property whose list of words may be longer than a package; it is added
-// whole or not at all
+// Adds a property whose list of integers may be longer than a package, in as many
+// properties as it takes
 //
 STATIC
-COPY_OUTCOME
+VOID
 AddProperty (
   IN OUT DEVICE_PROPERTIES    *Properties,
   IN     CONST CHAR8          *NodeName,
@@ -242,58 +221,26 @@ AddProperty (
   IN     CONST DSDT_PROPERTY  *Property
   )
 {
-  UINTN          Parts = Property->WordCount == 0 ? 1 : (Property->WordCount + DSDT_MAX_ELEMENTS - 1) / DSDT_MAX_ELEMENTS;
-  UINTN          First = Properties->Count;
+  UINTN          Integers = Property->WordCount + Property->ByteCount;   // one of the two is 0
+  UINTN          Parts    = Integers == 0 ? 1 : (Integers + DSDT_MAX_ELEMENTS - 1) / DSDT_MAX_ELEMENTS;
   UINTN          Part;
+  UINTN          First;
   DSDT_PROPERTY  *Added;
 
-  if (Parts > DSDT_MAX_ELEMENTS - Properties->Count) {
-    return SkippedRoom;
-  }
-
+  ASSERT (Parts <= DSDT_MAX_ELEMENTS - Properties->Count);
   for (Part = 0; Part < Parts; Part++) {
-    Added      = &Properties->Properties[Properties->Count];
+    Added      = &Properties->Properties[Properties->Count++];
     *Added     = *Property;
     Added->Key = MakeKey (Properties, NodeName, Name, Part);
-    if (Added->Key == NULL) {
-      Properties->Count = First;
-      return SkippedRoom;
-    }
-
-    if (Parts > 1) {
-      Added->Words    += Part * DSDT_MAX_ELEMENTS * sizeof (UINT32);
-      Added->WordCount = MIN (DSDT_MAX_ELEMENTS, Property->WordCount - Part * DSDT_MAX_ELEMENTS);
-    }
-
-    Properties->Count++;
-  }
-
-  return Copied;
-}
-
-STATIC
-VOID
-ListSkipped (
-  IN OUT DEVICE_PROPERTIES        *Properties,
-  IN     CONST CHAR8              *NodeName,
-  IN     CONST CHAR8              *Name,
-  IN     UINTN                    Length,
-  IN     PROPERTY_SKIPPED_REASON  Reason
-  )
-{
-  SKIPPED_PROPERTY  *Skipped;
-
-  if (Properties->SkippedCount < DEVICE_MAX_SKIPPED) {
-    Skipped         = &Properties->Skipped[Properties->SkippedCount];
-    Skipped->Key    = MakeKey (Properties, NodeName, Name, 0);
-    Skipped->Length = Length;
-    Skipped->Reason = Reason;
-    if (Skipped->Key == NULL) {
-      Skipped->Key = "(no room for the name)";
+    First      = Part * DSDT_MAX_ELEMENTS;
+    if (Property->WordCount != 0) {
+      Added->Words    += First * sizeof (UINT32);
+      Added->WordCount = MIN (DSDT_MAX_ELEMENTS, Property->WordCount - First);
+    } else if (Property->ByteCount != 0) {
+      Added->Bytes    += First;
+      Added->ByteCount = MIN (DSDT_MAX_ELEMENTS, Property->ByteCount - First);
     }
   }
-
-  Properties->SkippedCount++;
 }
 
 STATIC
@@ -333,28 +280,16 @@ CopyWalkProperty (
   size_t      Length
   )
 {
-  COPY_WALK          *Walk       = a;
-  DEVICE_PROPERTIES  *Properties = Walk->Properties;
-  CONST CHAR8        *NodeName   = dt_prop (Node, "name", NULL);
-  UINTN              TextUsed    = Properties->TextUsed;
-  DSDT_PROPERTY      Property;
-  COPY_OUTCOME       Outcome;
+  COPY_WALK      *Walk = a;
+  DSDT_PROPERTY  Property;
 
   if (IsIn (Key, mLeftOut, ARRAY_SIZE (mLeftOut)) || IsIn (Key, Walk->Excluded, Walk->ExcludedCount)) {
     return 0;
   }
 
   ZeroMem (&Property, sizeof (Property));
-  Outcome = ReadValue (Value, Length, &Property);
-  if (Outcome == Copied) {
-    Outcome = AddProperty (Properties, NodeName, Key, &Property);
-  }
-
-  if (Outcome != Copied) {
-    Properties->TextUsed = TextUsed;
-    ListSkipped (Properties, NodeName, Key, Length, Outcome == SkippedValue ? PropertySkippedValue : PropertySkippedRoom);
-  }
-
+  ReadValue (Value, Length, &Property);
+  AddProperty (Walk->Properties, dt_prop (Node, "name", NULL), Key, &Property);
   return 0;
 }
 

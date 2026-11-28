@@ -227,10 +227,12 @@ STATIC VOID CheckPropertyKinds(VOID)
     STATIC CONST APPLE_MMIO_RANGE Memory[] = { { 0x1000, 0x1000 } };
     STATIC CONST UINT32           Gsiv[]   = { 40 };
     STATIC CONST UINT32           Words[]  = { 0, 1, 2, 0xff, 0x100, 0xffff, 0x10000, 0xffffffff };
+    STATIC CONST UINT8            Bytes[]  = { 0, 1, 0xff };
     STATIC CONST DSDT_PROPERTY    Kinds[]  = {
         { "zero", DsdtInteger, 0 }, { "one", DsdtInteger, 1 }, { "byte", DsdtInteger, 0xff }, { "word", DsdtInteger, 0x100 },
         { "dword", DsdtInteger, 0xffffffff }, { "string", DsdtString, 0, "text", 1 }, { "empty-string", DsdtString, 0, "", 1 },
         { "strings", DsdtPackage, 0, "a\0bc", 2 }, { "words", DsdtPackage, 0, NULL, 0, (CONST UINT8 *)Words, ARRAY_SIZE(Words) },
+        { "bytes", DsdtPackage, 0, NULL, 0, NULL, 0, Bytes, ARRAY_SIZE(Bytes) },
     };
     STATIC CONST DSDT_DEVICE      Device     = { "DEV0", "SLNT9999", Memory, 1, Gsiv, 1, Kinds, ARRAY_SIZE(Kinds) };
     CONST DSDT_DEVICE             *Devices[] = { &Device };
@@ -251,6 +253,7 @@ STATIC VOID CheckPropertyKinds(VOID)
               "          Package (2) { \"dword\", 0xFFFFFFFF }, Package (2) { \"string\", \"text\" }, Package (2) { \"empty-string\", \"\" },\n"
               "          Package (2) { \"strings\", Package () { \"a\", \"bc\" } },\n"
               "          Package (2) { \"words\", Package () { 0, 1, 2, 0xFF, 0x100, 0xFFFF, 0x10000, 0xFFFFFFFF } },\n"
+              "          Package (2) { \"bytes\", Package () { 0, 1, 0xFF } },\n"
               "        }\n"
               "      })\n"
               "    }\n");
@@ -295,18 +298,6 @@ STATIC BOOLEAN ChangeAsl(IN CONST CHAR8 *Asl, IN CONST ASL_CHANGE *Changes, IN U
     return Matches == Count;
 }
 
-//
-// The properties that were skipped: the key, the length in the tree
-//
-STATIC VOID AddSkipped(IN OUT CHAR8 *Text, IN UINTN Room, IN CONST DEVICE_PROPERTIES *Properties)
-{
-    UINTN Index;
-
-    for(Index = 0; Index < Properties->SkippedCount && Index < DEVICE_MAX_SKIPPED; Index++) {
-        snprintf(Text + strlen(Text), Room - strlen(Text), "%s %u\n", Properties->Skipped[Index].Key, (unsigned)Properties->Skipped[Index].Length);
-    }
-}
-
 STATIC ANS_NODE         mAns;
 STATIC ANS_DEVICE       mAnsDevice;
 STATIC COPROCESSOR_NODE mMtp;
@@ -327,14 +318,13 @@ STATIC BOOLEAN FindNodes(IN CONST APPLE_BOOT_INFO *Info)
 //
 // The M4 MacBook Pro with Edits as AcpiPlatformDxe describes it: the cores, the disk
 // controller, MTP and SMC, against AnsNode.asl, MtpNode.asl and SmcNode.asl with
-// these changes. Skipped: the properties that are not copied, a line each.
+// these changes.
 //
 STATIC UINTN CheckM4(IN CONST CHAR8 *Name, IN CONST TEST_EDIT *Edits, IN UINTN EditCount, IN CONST ASL_CHANGE *AnsChanges, IN UINTN AnsCount,
-                     IN CONST ASL_CHANGE *SmcChanges, IN UINTN SmcCount, IN CONST CHAR8 *Skipped)
+                     IN CONST ASL_CHANGE *SmcChanges, IN UINTN SmcCount)
 {
     STATIC CHAR8       Nodes[262144];
     STATIC CHAR8       Asl[65536];
-    CHAR8              Found[1024] = "";
     TEST_MACHINE       Machine = M4Whole(Edits, EditCount);
     CONST DSDT_DEVICE  *Devices[] = { &mAnsDevice.Dsdt, &mMtp.Dsdt, &mSmc.Dsdt };
     APPLE_CPU          Cpus[APPLE_MAX_CPUS];
@@ -349,14 +339,6 @@ STATIC UINTN CheckM4(IN CONST CHAR8 *Name, IN CONST TEST_EDIT *Edits, IN UINTN E
         printf("      outcomes %d %d %d\n", (int)mAns.Outcome, (int)mMtp.Outcome, (int)mSmc.Outcome);
         return 0;
     }
-    AddSkipped(Found, sizeof(Found), &mAnsDevice.Properties);
-    AddSkipped(Found, sizeof(Found), &mMtp.Properties);
-    AddSkipped(Found, sizeof(Found), &mSmc.Properties);
-    snprintf(Line, sizeof(Line), "%s: what is skipped", Name);
-    if(!Expect(strcmp(Found, Skipped) == 0, Line)) {
-        printf("%s", Found);
-    }
-
     Nodes[0] = 0;
     ReadStatic("../AnsNode.asl", Asl, sizeof(Asl));
     Ok = ChangeAsl(Asl, AnsChanges, AnsCount, Nodes, sizeof(Nodes));
@@ -403,7 +385,7 @@ STATIC VOID CheckNodes(VOID)
     UINT32            ChipId;
     TEST_MACHINE      Machine;
 
-    Size = CheckM4("m4-macbook-pro", NULL, 0, NULL, 0, NULL, 0, "");
+    Size = CheckM4("m4-macbook-pro", NULL, 0, NULL, 0, NULL, 0);
     memcpy(Dsdt, mTable, sizeof(Dsdt));
 
     // The NVMe window starts where entry 3 does, and holds entry 2 of sart-ans; entry 9 is its own
@@ -417,20 +399,22 @@ STATIC VOID CheckNodes(VOID)
             { "\"nvme-secure-bar\"", NULL },
         };
 
-        CheckM4("m4-macbook-pro-no-secure-bar", Edits, ARRAY_SIZE(Edits), Changes, ARRAY_SIZE(Changes), NULL, 0, "");
+        CheckM4("m4-macbook-pro-no-secure-bar", Edits, ARRAY_SIZE(Edits), Changes, ARRAY_SIZE(Changes), NULL, 0);
     }
 
-    // Values the M4's tree has none of: several strings, more words than a package holds, neither
+    // Values the M4's tree has none of: several strings, more words than a package holds, a
+    // length that is not a multiple of 4, which is a package of bytes
     for(Index = 0; Index < ARRAY_SIZE(Words); Index++) {
         Words[Index] = MadeUpWord(Index);
     }
     AddWordsLine(Lines, sizeof(Lines), "smc/x-words", 0, 255);
     AddWordsLine(Lines, sizeof(Lines), "smc/x-words+1", 255, 45);
+    strcat(Lines, "\n" PROPERTY("smc/x-odd", "Package () { 1, 2, 3, 4, 5 }"));
     {
         CONST TEST_EDIT  Edits[]   = { EDIT_BYTES("smc", "x-strings", "a\0bc\0"), { "smc", "x-words", Words, sizeof(Words) }, EDIT_BYTES("smc", "x-odd", "\1\2\3\4\5") };
         CONST ASL_CHANGE Changes[] = { { "\"smc/timers-reg-index\"", Lines } };
 
-        CheckM4("m4-macbook-pro-value-shapes", Edits, ARRAY_SIZE(Edits), NULL, 0, Changes, ARRAY_SIZE(Changes), "smc/x-odd 5\n");
+        CheckM4("m4-macbook-pro-value-shapes", Edits, ARRAY_SIZE(Edits), NULL, 0, Changes, ARRAY_SIZE(Changes));
     }
 
     // As m1n1 hands the tree over without a host: no serial port, no DBG2, the same DSDT
@@ -477,8 +461,7 @@ STATIC VOID CheckRealTree(IN CONST CHAR8 *TreeFile, IN CONST CHAR8 *AslFile)
     strcpy((CHAR8 *)Reserved - 4 - DT_KEY_LEN, "AICToGIC");
     memcpy(Reserved, Entry, sizeof(Entry));
 
-    if(!Expect(FindNodes(&Info) && mAnsDevice.Properties.SkippedCount == 0 && mMtp.Properties.SkippedCount == 0 && mSmc.Properties.SkippedCount == 0,
-               "whole tree: the three nodes, nothing skipped")) {
+    if(!Expect(FindNodes(&Info), "whole tree: the three nodes")) {
         return;
     }
     Size = ReadStatic("../AnsNode.asl", Asl, sizeof(Asl));

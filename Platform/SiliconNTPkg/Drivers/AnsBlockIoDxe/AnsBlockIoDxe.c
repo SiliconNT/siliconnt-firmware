@@ -522,7 +522,7 @@ AnsDiskStart (
   Config.sart_version  = SartVersion;
   Config.io_depth      = ANS_DISK_IO_DEPTH;
   Config.max_transfer  = 0;   // as much as the controller takes
-  Config.steps         = ANS_START_PLAIN;
+  Config.identify      = ANS_IDENTIFY_ALL;
 
   DEBUG ((
     DEBUG_INFO,
@@ -558,8 +558,7 @@ AnsDiskStart (
 
 /**
   The namespaces of the controller that is up, as block devices: Disk->Namespaces
-  and Disk->NamespaceCount. The core has made sure namespace 1 is there and can
-  be used.
+  and Disk->NamespaceCount.
 
   @retval EFI_SUCCESS           At least one.
   @retval EFI_DEVICE_ERROR      None the core can use.

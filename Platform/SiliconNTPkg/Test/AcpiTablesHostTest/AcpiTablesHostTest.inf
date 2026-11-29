@@ -17,6 +17,7 @@
 
 [Sources]
   AcpiTablesHostTest.c
+  ExpectedAml.h
   M4Devices.h
   ../../Drivers/AcpiPlatformDxe/AcpiTableBuilder.c
   ../../Drivers/AcpiPlatformDxe/AmlWriter.c
@@ -46,7 +47,6 @@
   gAppleSiliconPkgBootInfoHobGuid
 
 [BuildOptions]
-  # ACPI_TABLES_HOST_TEST_DIR: where the static tables and the ASL of the nodes are.
-  # ARM_LIB_H_: AppleDTLib.c includes Library/ArmLib.h without using it, and that
+  # AppleDTLib.c includes Library/ArmLib.h without using it, and that
   # header refuses every processor but ARM's.
-  GCC:*_*_*_CC_FLAGS = -DACPI_TABLES_HOST_TEST_DIR=\"$(MODULE_DIR)\" -DARM_LIB_H_
+  GCC:*_*_*_CC_FLAGS = -DARM_LIB_H_

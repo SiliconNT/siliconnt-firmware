@@ -35,7 +35,8 @@ class Settings(CiBuildSettingsManager, UpdateSettingsManager):
         self.ActualTargets = list_of_requested_target
 
     def GetActiveScopes(self):
-        # cibuild: the CI plugins and iasl; edk2-build: nasm, for BaseLib on X64;
+        # cibuild: the CI plugins (it also brings iasl and uncrustify, which the
+        # tests do not use); edk2-build: nasm, for BaseLib on X64;
         # host-based-test: the plugin that runs the tests
         return ("cibuild", "edk2-build", "host-based-test")
 

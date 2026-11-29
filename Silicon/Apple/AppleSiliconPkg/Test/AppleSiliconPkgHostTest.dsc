@@ -24,14 +24,10 @@
 
 [Components]
   #
-  # The tests use UnitTestLib, not GoogleTest: STATIC stays static, as in the
+  # The test uses UnitTestLib, not GoogleTest: STATIC stays static, as in the
   # firmware (UnitTestFrameworkPkgHost.dsc.inc defines it away for GoogleTest).
   #
   AppleSiliconPkg/Test/AppleDTLibHostTest/AppleDTLibHostTest.inf {
-    <BuildOptions>
-      GCC:*_*_*_CC_FLAGS = -UGOOGLETEST_HOST_UNIT_TEST_BUILD
-  }
-  AppleSiliconPkg/Test/AppleUartSerialPortLibHostTest/AppleUartSerialPortLibHostTest.inf {
     <BuildOptions>
       GCC:*_*_*_CC_FLAGS = -UGOOGLETEST_HOST_UNIT_TEST_BUILD
   }

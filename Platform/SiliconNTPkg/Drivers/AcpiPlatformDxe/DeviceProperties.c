@@ -280,17 +280,35 @@ CopyWalkProperty (
   size_t      Length
   )
 {
-  COPY_WALK      *Walk = a;
-  DSDT_PROPERTY  Property;
+  COPY_WALK  *Walk = a;
 
   if (IsIn (Key, mLeftOut, ARRAY_SIZE (mLeftOut)) || IsIn (Key, Walk->Excluded, Walk->ExcludedCount)) {
     return 0;
   }
 
+  CopyNodeProperty (Node, Key, Walk->Properties);
+  return 0;
+}
+
+VOID
+CopyNodeProperty (
+  IN     dt_node_t          *Node,
+  IN     CONST CHAR8        *Name,
+  IN OUT DEVICE_PROPERTIES  *Properties
+  )
+{
+  CONST UINT8    *Value;
+  size_t         Length;
+  DSDT_PROPERTY  Property;
+
+  Value = dt_prop (Node, Name, &Length);
+  if (Value == NULL) {
+    return;
+  }
+
   ZeroMem (&Property, sizeof (Property));
   ReadValue (Value, Length, &Property);
-  AddProperty (Walk->Properties, dt_prop (Node, "name", NULL), Key, &Property);
-  return 0;
+  AddProperty (Properties, dt_prop (Node, "name", NULL), Name, &Property);
 }
 
 VOID

@@ -485,13 +485,14 @@ StringsAre (
 #define M4_MTP \
   "MTP0 SLNT0002; 394600000+88000; 394050000+4000; 394800000+C000; 394810000+4000; 394B00000+1000; " \
   "394B14000+1000; 394B30000+1000; 394B34000+1000; 394B28000+1000; 394B2C000+1000; 394C00000+140000; " \
-  "GSIV 287 286 289 288 284 285; 60 properties"
+  "GSIV 287 286 289 288 284 285; 61 properties"
 #define M4_SMC_RESOURCES \
   "SMC0 SLNT0003; 38C600000+88000; 38C050000+4000; 38C810000+100; 38DE00000+100000; GSIV 144 143 146 145; "
 
 /**
   The M4 MacBook Pro as AcpiPlatformDxe describes it: the disk controller with its
-  NVMe window behind "nvme-secure-bar" (ans-nvme), MTP and SMC.
+  NVMe window behind "nvme-secure-bar" (ans-nvme), MTP with the stream of its DART,
+  and SMC.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -504,6 +505,7 @@ NodesOfM4 (
   UINT64               UartBase;
   UNIT_TEST_STATUS     Status;
   CONST DSDT_PROPERTY  *SecureBar;
+  CONST DSDT_PROPERTY  *Stream;
 
   Status = BuildM4Dsdt (NULL, 0, mTable, &Size, &UartBase);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
@@ -524,6 +526,10 @@ NodesOfM4 (
   UT_ASSERT_TRUE (SecureBar != NULL);
   UT_ASSERT_EQUAL (SecureBar->Kind, DsdtInteger);
   UT_ASSERT_EQUAL (SecureBar->Integer, 1);
+  Stream = FindProperty (&mMtp.Dsdt, "mapper-mtp/reg");
+  UT_ASSERT_TRUE (Stream != NULL);
+  UT_ASSERT_EQUAL (Stream->Kind, DsdtInteger);
+  UT_ASSERT_EQUAL (Stream->Integer, 0);
   return UNIT_TEST_PASSED;
 }
 

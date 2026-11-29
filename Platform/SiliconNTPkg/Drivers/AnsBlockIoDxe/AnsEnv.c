@@ -1,5 +1,6 @@
 /** @file
-  ans_env.h of the disk controller's core, for the firmware. See AnsEnv.h.
+  ans_env.h and coproc_env.h of the disk controller's core, for the firmware.
+  See AnsEnv.h.
 
   Registers    The four ranges AnsBlockIoDxe.c reads from the device tree.
                MmioRead64() and MmioWrite64() of the ARM IoLib are single 64-bit
@@ -33,53 +34,58 @@
 #define ANS_ENV_LOG_PREFIX       "AnsBlockIoDxe: "
 #define ANS_ENV_LOG_FORMAT_SIZE  256
 
-uint32_t
-ans_env_read32 (
-  struct ans_env   *env,
-  enum ans_region  rgn,
-  uint32_t         offset
+struct coproc_regs *
+ans_env_regs (
+  struct coproc_env  *env,
+  enum ans_region    rgn
   )
 {
-  return MmioRead32 ((UINTN)(env->Region[rgn].Base + offset));
+  return &env->Region[rgn];
+}
+
+uint32_t
+coproc_env_read32 (
+  struct coproc_regs  *regs,
+  uint32_t            offset
+  )
+{
+  return MmioRead32 ((UINTN)(regs->Base + offset));
 }
 
 void
-ans_env_write32 (
-  struct ans_env   *env,
-  enum ans_region  rgn,
-  uint32_t         offset,
-  uint32_t         value
+coproc_env_write32 (
+  struct coproc_regs  *regs,
+  uint32_t            offset,
+  uint32_t            value
   )
 {
-  MmioWrite32 ((UINTN)(env->Region[rgn].Base + offset), value);
+  MmioWrite32 ((UINTN)(regs->Base + offset), value);
 }
 
 uint64_t
-ans_env_read64 (
-  struct ans_env   *env,
-  enum ans_region  rgn,
-  uint32_t         offset
+coproc_env_read64 (
+  struct coproc_regs  *regs,
+  uint32_t            offset
   )
 {
-  return MmioRead64 ((UINTN)(env->Region[rgn].Base + offset));
+  return MmioRead64 ((UINTN)(regs->Base + offset));
 }
 
 void
-ans_env_write64 (
-  struct ans_env   *env,
-  enum ans_region  rgn,
-  uint32_t         offset,
-  uint64_t         value
+coproc_env_write64 (
+  struct coproc_regs  *regs,
+  uint32_t            offset,
+  uint64_t            value
   )
 {
-  MmioWrite64 ((UINTN)(env->Region[rgn].Base + offset), value);
+  MmioWrite64 ((UINTN)(regs->Base + offset), value);
 }
 
 bool
-ans_env_dma_alloc (
-  struct ans_env  *env,
+coproc_env_dma_alloc (
+  struct coproc_env  *env,
   size_t          size,
-  struct ans_dma  *dma
+  struct coproc_dma  *dma
   )
 {
   EFI_STATUS            Status;
@@ -96,7 +102,7 @@ ans_env_dma_alloc (
   Pages  = EFI_SIZE_TO_PAGES (size);
   Status = DmaAllocateAlignedBuffer (EfiBootServicesData, Pages, ANS_ENV_DMA_ALIGNMENT, &Host);
   if (EFI_ERROR (Status)) {
-    ans_env_log (env, "env: DmaAllocateAlignedBuffer of %u pages failed", (UINT32)Pages);
+    coproc_env_log (env, "env: DmaAllocateAlignedBuffer of %u pages failed", (UINT32)Pages);
     return false;
   }
 
@@ -105,7 +111,7 @@ ans_env_dma_alloc (
   Mapping = NULL;
   Status  = DmaMap (MapOperationBusMasterCommonBuffer, Host, &Bytes, &Device, &Mapping);
   if (EFI_ERROR (Status)) {
-    ans_env_log (env, "env: DmaMap of %u pages failed (status 0x%llx)", (UINT32)Pages, (unsigned long long)Status);
+    coproc_env_log (env, "env: DmaMap of %u pages failed (status 0x%llx)", (UINT32)Pages, (unsigned long long)Status);
     DmaFreeBuffer (Pages, Host);
     return false;
   }
@@ -123,9 +129,9 @@ ans_env_dma_alloc (
 }
 
 void
-ans_env_dma_free (
-  struct ans_env  *env,
-  struct ans_dma  *dma
+coproc_env_dma_free (
+  struct coproc_env  *env,
+  struct coproc_dma  *dma
   )
 {
   EFI_STATUS  Status;
@@ -141,8 +147,8 @@ ans_env_dma_free (
 }
 
 void
-ans_env_udelay (
-  struct ans_env  *env,
+coproc_env_udelay (
+  struct coproc_env  *env,
   uint32_t        usec
   )
 {
@@ -150,8 +156,8 @@ ans_env_udelay (
 }
 
 uint32_t
-ans_env_wait (
-  struct ans_env  *env,
+coproc_env_wait (
+  struct coproc_env  *env,
   uint32_t        usec
   )
 {
@@ -167,7 +173,7 @@ ans_env_wait (
   The core's format for one log line, made into one for the firmware's print
   functions: Prefix in front, a newline at the end, and "%s" (a CHAR16 string
   there) as "%a". The other conversions the core uses (%d, %u, %x, %02x, %08x,
-  %llu, %llx, %016llx; ans_env.h) mean the same in both.
+  %llu, %llx, %016llx; coproc_env.h) mean the same in both.
 
   @retval TRUE   Out holds the format.
   @retval FALSE  It does not fit; Out holds an empty string.
@@ -220,8 +226,8 @@ TooLong:
 }
 
 void
-ans_env_log (
-  struct ans_env  *env,
+coproc_env_log (
+  struct coproc_env  *env,
   const char      *fmt,
   ...
   )

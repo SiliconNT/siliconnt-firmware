@@ -108,6 +108,64 @@ FindNode (
   Node->Dsdt.PropertyCount = Node->Properties.Count;
 }
 
+typedef struct {
+  UINT32       Phandle;
+  dt_node_t    *Found;
+} FIND_PHANDLE;
+
+// Called for every node of the tree: stops at the one whose "AAPL,phandle" is Phandle
+STATIC
+int
+FindPhandleWalkNode (
+  void       *a,
+  dt_node_t  *Node,
+  int        Depth
+  )
+{
+  FIND_PHANDLE  *Find = a;
+  CONST UINT32  *Phandle;
+  size_t        Length;
+
+  Phandle = dt_prop (Node, "AAPL,phandle", &Length);
+  if ((Phandle == NULL) || (Length != sizeof (UINT32)) || (*Phandle != Find->Phandle)) {
+    return 0;
+  }
+
+  Find->Found = Node;
+  return 1;
+}
+
+//
+// "reg" of the node that "iommu-parent" of the node at Path names: the DART stream
+// the device uses. Nothing when there is no such node.
+//
+STATIC
+VOID
+CopyIommuStream (
+  IN     dt_node_t          *Tree,
+  IN     CONST CHAR8        *Path,
+  IN OUT DEVICE_PROPERTIES  *Properties
+  )
+{
+  dt_node_t     *Device;
+  CONST UINT32  *Parent;
+  size_t        Length;
+  FIND_PHANDLE  Find;
+
+  Device = dt_find (Tree, Path);
+  Parent = Device == NULL ? NULL : dt_prop (Device, "iommu-parent", &Length);
+  if ((Parent == NULL) || (Length != sizeof (UINT32))) {
+    return;
+  }
+
+  Find.Phandle = *Parent;
+  Find.Found   = NULL;
+  dt_parse (Tree, 0, NULL, &FindPhandleWalkNode, &Find, NULL, NULL);
+  if (Find.Found != NULL) {
+    CopyNodeProperty (Find.Found, "reg", Properties);
+  }
+}
+
 VOID
 FindMtpNode (
   IN  CONST APPLE_BOOT_INFO  *Info,
@@ -115,6 +173,10 @@ FindMtpNode (
   )
 {
   FindNode (Info, AppleGetMtp, "MTP0", DSDT_MTP_HID, mMtpPaths, ARRAY_SIZE (mMtpPaths), Node);
+  if (Node->Outcome == CoprocessorNodeMade) {
+    CopyIommuStream (Info->DeviceTree, mMtpPaths[0], &Node->Properties);
+    Node->Dsdt.PropertyCount = Node->Properties.Count;
+  }
 }
 
 VOID

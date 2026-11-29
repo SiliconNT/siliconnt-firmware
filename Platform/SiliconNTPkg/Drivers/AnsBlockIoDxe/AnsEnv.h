@@ -1,7 +1,7 @@
 /** @file
   The environment the disk controller's core runs in inside the firmware:
-  ans_env.h of siliconnt-drivers (ans/core) implemented with the firmware's
-  libraries. AnsEnv.c says how each part is done; AnsBarrier.c holds the two
+  ans_env.h (ans/core) and coproc_env.h (coproc) of siliconnt-drivers,
+  implemented with the firmware's libraries. AnsEnv.c says how each part is done; AnsBarrier.c holds the two
   barriers.
 
   The firmware has one thread and polls instead of taking interrupts: the core
@@ -19,8 +19,8 @@
 #include "siliconnt-drivers/ans/core/ans_core.h"
 
 //
-// What ans_env_dma_alloc() hands out starts at a device address aligned to this
-// (ans_env.h)
+// What coproc_env_dma_alloc() hands out starts at a device address aligned to
+// this (coproc_env.h)
 //
 #define ANS_ENV_DMA_ALIGNMENT  SIZE_16KB
 
@@ -35,20 +35,20 @@ typedef enum {
                         // every request fails
 } ANS_DISK_STATE;
 
-typedef struct {
+struct coproc_regs {
   UINT64    Base;     // CPU address
   UINT64    Size;     // bytes
-} ANS_ENV_REGION;
+};
 
-struct ans_env {
-  ANS_ENV_REGION    Region[ANS_RGN_COUNT];
+struct coproc_env {
+  struct coproc_regs    Region[ANS_RGN_COUNT];
 
   //
   // In AnsDiskHandingOver the memory map is final (ExitBootServices) or the caller
   // may be at any TPL (a reset): device memory the core gives back is left as it
   // is. It is boot services data, which the operating system takes over.
   //
-  ANS_DISK_STATE    State;
+  ANS_DISK_STATE        State;
 };
 
 #endif // ANS_FIRMWARE_ENV_H_

@@ -66,6 +66,18 @@ CopyProperties (
   );
 
 /**
+  Adds the property Name of Node, with the key and the value CopyProperties()
+  would give it, even one CopyProperties() leaves out. Nothing when Node has no
+  such property.
+**/
+VOID
+CopyNodeProperty (
+  IN     dt_node_t          *Node,
+  IN     CONST CHAR8        *Name,
+  IN OUT DEVICE_PROPERTIES  *Properties
+  );
+
+/**
   For a package of names: AddName() adds "Block-Entry", or "Block" with
   APPLE_DEVICE_NO_ENTRY, to Text, one after the other; AddNames() makes the property
   of the Count names that start at First, what Text + TextUsed was before. FALSE

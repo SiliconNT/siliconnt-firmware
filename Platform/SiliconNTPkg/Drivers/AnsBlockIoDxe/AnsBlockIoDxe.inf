@@ -3,8 +3,8 @@
 #  EFI_BLOCK_IO_PROTOCOL.
 #  See AnsBlockIoDxe.c.
 #
-#  The disk controller's core is the directory ans/core of siliconnt-drivers
-#  (MIT; most of it from m1n1, see ans/core/LICENSE.m1n1 there), a
+#  The disk controller's core is the directories ans/core and coproc of
+#  siliconnt-drivers (MIT; most of it from m1n1, see LICENSE.m1n1 in each), a
 #  submodule of this repository at siliconnt-drivers/. It is built from there as
 #  it is; this driver adds the environment it runs in (AnsEnv.c, AnsBarrier.c).
 #
@@ -26,16 +26,18 @@
   siliconnt-drivers/ans/core/ans_core.h
   siliconnt-drivers/ans/core/ans_env.h
   siliconnt-drivers/ans/core/ans_internal.h
-  siliconnt-drivers/ans/core/asc.c
-  siliconnt-drivers/ans/core/asc.h
   siliconnt-drivers/ans/core/nvme.c
   siliconnt-drivers/ans/core/nvme.h
   siliconnt-drivers/ans/core/pmgr.c
   siliconnt-drivers/ans/core/pmgr.h
-  siliconnt-drivers/ans/core/rtkit.c
-  siliconnt-drivers/ans/core/rtkit.h
   siliconnt-drivers/ans/core/sart.c
   siliconnt-drivers/ans/core/sart.h
+  siliconnt-drivers/coproc/asc.c
+  siliconnt-drivers/coproc/asc.h
+  siliconnt-drivers/coproc/coproc_env.h
+  siliconnt-drivers/coproc/coproc_util.h
+  siliconnt-drivers/coproc/rtkit.c
+  siliconnt-drivers/coproc/rtkit.h
 
 [Sources.AARCH64]
   AnsBarrier.c

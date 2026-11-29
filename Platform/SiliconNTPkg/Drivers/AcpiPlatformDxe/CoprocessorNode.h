@@ -9,7 +9,9 @@
   properties of its nodes and of the nodes below them (DeviceProperties.h).
   "memory-names" and "interrupt-names"
   in its _DSD name what is in _CRS, in the same order: a driver looks for a name,
-  not for a position. What is in and what is not, and why: SiliconNT
+  not for a position. The _DSD of MTP also holds "reg" of the node its
+  "iommu-parent" names, the stream of the DART MTP uses (SiliconNT
+  docs/design/firmware.md); without that node it does not. What is in and what is not, and why: SiliconNT
   docs/findings/0095.
 
   The node is made only when every register range and every line can be described.

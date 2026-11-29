@@ -89,7 +89,7 @@ typedef struct {
 // The controller. Its state is Env.State.
 //
 struct ANS_DISK {
-  struct ans_env        Env;
+  struct coproc_env     Env;
   struct ans_core       Core;
   EFI_EVENT             ExitBootServicesEvent;
   ANS_DISK_NAMESPACE    *Namespaces;

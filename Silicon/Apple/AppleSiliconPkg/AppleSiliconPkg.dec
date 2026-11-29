@@ -18,9 +18,15 @@
 
 [Includes.common]
   Include
+  Test/Include
 
 [LibraryClasses]
   AppleDTLib|Include/Library/AppleDTLib.h
+
+  ##  @libraryclass  Apple device trees for host-based unit tests: a builder, and
+  #                  the M4 MacBook Pro.
+  #
+  AppleTestTreeLib|Test/Include/Library/AppleTestTreeLib.h
 
 [Guids.common]
   gAppleSiliconPkgTokenSpaceGuid = { 0xdac05d5e, 0x6b59, 0x4731, { 0x83, 0xf4, 0xfb, 0x40, 0x05, 0xb5, 0xcc, 0xdc } }

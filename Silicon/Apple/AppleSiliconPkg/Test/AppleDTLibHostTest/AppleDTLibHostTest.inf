@@ -1,0 +1,42 @@
+## @file
+# Host-based unit tests of AppleDTLib
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = AppleDTLibHostTest
+  FILE_GUID       = 3C1D5F2E-8A47-4B90-9E61-2D7F0A4C8B13
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  AppleDTLibHostTest.c
+  ../../Library/AppleDTLib/AppleDTLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  UnitTestFrameworkPkg/UnitTestFrameworkPkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleTestTreeLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  HobLib
+  PrintLib
+  UnitTestLib
+
+[Guids]
+  gAppleSiliconPkgBootInfoHobGuid
+
+[BuildOptions]
+  # AppleDTLib.c includes Library/ArmLib.h without using it, and that header
+  # refuses every processor but ARM's.
+  GCC:*_*_*_CC_FLAGS = -DARM_LIB_H_

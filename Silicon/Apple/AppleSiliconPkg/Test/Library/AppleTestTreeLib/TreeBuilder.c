@@ -1,0 +1,289 @@
+/** @file
+  Builds Apple device trees in memory (AppleTestTreeLib.h). A node is two
+  counts, then its properties (32-byte name, 32-bit length, value padded to 4
+  bytes), then its children.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <Library/AppleTestTreeLib.h>
+
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/PrintLib.h>
+
+UINT8  gTestGuestMemory[EFI_PAGE_SIZE] __attribute__ ((aligned (EFI_PAGE_SIZE)));
+
+STATIC UINT8             mTree[131072];
+STATIC UINTN             mUsed;
+STATIC struct boot_args  mBootArgs;
+STATIC APPLE_BOOT_INFO   mInfo;
+
+STATIC
+VOID
+Node (
+  IN UINT32  Properties,
+  IN UINT32  Children
+  )
+{
+  CopyMem (mTree + mUsed, &Properties, 4);
+  CopyMem (mTree + mUsed + 4, &Children, 4);
+  mUsed += 8;
+}
+
+STATIC
+VOID
+Prop (
+  IN CONST CHAR8  *Key,
+  IN CONST VOID   *Value,
+  IN UINT32       Length
+  )
+{
+  ZeroMem (mTree + mUsed, DT_KEY_LEN + 4 + ALIGN_VALUE (Length, 4));
+  CopyMem (mTree + mUsed, Key, AsciiStrLen (Key));
+  CopyMem (mTree + mUsed + DT_KEY_LEN, &Length, 4);
+  CopyMem (mTree + mUsed + DT_KEY_LEN + 4, Value, Length);
+  mUsed += DT_KEY_LEN + 4 + ALIGN_VALUE (Length, 4);
+}
+
+STATIC
+VOID
+Text (
+  IN CONST CHAR8  *Key,
+  IN CONST CHAR8  *Value
+  )
+{
+  Prop (Key, Value, (UINT32)AsciiStrSize (Value));
+}
+
+STATIC
+VOID
+Number (
+  IN CONST CHAR8  *Key,
+  IN UINT32       Value
+  )
+{
+  Prop (Key, &Value, sizeof (Value));
+}
+
+STATIC
+CONST TEST_EDIT *
+FindEdit (
+  IN CONST TEST_MACHINE  *Machine,
+  IN CONST CHAR8         *NodeName,
+  IN CONST CHAR8         *Key
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < Machine->EditCount; Index++) {
+    if ((AsciiStrCmp (Machine->Edits[Index].Node, NodeName) == 0) && (AsciiStrCmp (Machine->Edits[Index].Key, Key) == 0)) {
+      return &Machine->Edits[Index];
+    }
+  }
+
+  return NULL;
+}
+
+/**
+  The properties of a node after the edits: how many, or (Emit) into the tree.
+**/
+STATIC
+UINT32
+EditedProperties (
+  IN CONST TEST_MACHINE   *Machine,
+  IN CONST CHAR8          *NodeName,
+  IN CONST TEST_PROPERTY  *Properties,
+  IN UINTN                Count,
+  IN BOOLEAN              Emit
+  )
+{
+  UINT32           Total;
+  UINTN            Index;
+  UINTN            Other;
+  CONST TEST_EDIT  *Edit;
+
+  Total = 0;
+  for (Index = 0; Index < Count; Index++) {
+    Edit = FindEdit (Machine, NodeName, Properties[Index].Key);
+    if ((Edit == NULL) || (Edit->Value != NULL)) {
+      Total++;
+      if (Emit) {
+        Prop (
+          Properties[Index].Key,
+          (Edit != NULL) ? Edit->Value : Properties[Index].Value,
+          (Edit != NULL) ? Edit->Length : Properties[Index].Length
+          );
+      }
+    }
+  }
+
+  for (Index = 0; Index < Machine->EditCount; Index++) {
+    Edit = &Machine->Edits[Index];
+    for (Other = 0; Other < Count && AsciiStrCmp (Properties[Other].Key, Edit->Key) != 0; Other++) {
+    }
+
+    if ((AsciiStrCmp (Edit->Node, NodeName) == 0) && (AsciiStrCmp (Edit->Key, "name") != 0) && (Edit->Value != NULL) && (Other == Count)) {
+      Total++;
+      if (Emit) {
+        Prop (Edit->Key, Edit->Value, Edit->Length);
+      }
+    }
+  }
+
+  return Total;
+}
+
+/**
+  Where the node at Index of Nodes and all below it ends.
+**/
+STATIC
+UINTN
+EndOfNode (
+  IN CONST TEST_NODE  *Nodes,
+  IN UINTN            Count,
+  IN UINTN            Index
+  )
+{
+  UINTN  End;
+
+  End = Index + 1;
+  while (End < Count && Nodes[End].Depth > Nodes[Index].Depth) {
+    End++;
+  }
+
+  return End;
+}
+
+/**
+  The children of the same parent in [First, End).
+**/
+STATIC
+UINT32
+NodeCount (
+  IN CONST TEST_NODE  *Nodes,
+  IN UINTN            First,
+  IN UINTN            End
+  )
+{
+  UINT32  Total;
+
+  Total = 0;
+  for ( ; First < End; First = EndOfNode (Nodes, End, First)) {
+    Total++;
+  }
+
+  return Total;
+}
+
+/**
+  The nodes of [First, End) and all below them; "name" first, as an edit may
+  have it.
+**/
+STATIC
+VOID
+BuildNodes (
+  IN CONST TEST_MACHINE  *Machine,
+  IN CONST TEST_NODE     *Nodes,
+  IN UINTN               First,
+  IN UINTN               End
+  )
+{
+  CONST TEST_EDIT  *Name;
+  UINTN            Next;
+
+  for ( ; First < End; First = Next) {
+    Next = EndOfNode (Nodes, End, First);
+    Name = FindEdit (Machine, Nodes[First].Name, "name");
+    Node (
+      1 + EditedProperties (Machine, Nodes[First].Name, Nodes[First].Properties, Nodes[First].PropertyCount, FALSE),
+      NodeCount (Nodes, First + 1, Next)
+      );
+    if (Name != NULL) {
+      Prop ("name", Name->Value, Name->Length);
+    } else {
+      Text ("name", Nodes[First].Name);
+    }
+
+    EditedProperties (Machine, Nodes[First].Name, Nodes[First].Properties, Nodes[First].PropertyCount, TRUE);
+    BuildNodes (Machine, Nodes, First + 1, Next);
+  }
+}
+
+VOID
+BuildMachine (
+  IN CONST TEST_MACHINE  *Machine
+  )
+{
+  UINT32           *Table;
+  UINT64           Entry[2];
+  TEST_PROPERTY    MemoryMap[1];
+  TEST_NODE        MemoryMapNode[1];
+  CHAR8            CpuName[16];
+  UINTN            Index;
+
+  Table    = (UINT32 *)gTestGuestMemory;
+  Entry[0] = (UINT64)(UINTN)gTestGuestMemory;
+  Entry[1] = 8 + 4 * (UINT64)Machine->AicToGicCount;
+  MemoryMap[0]     = (TEST_PROPERTY){ "AICToGIC", Entry, sizeof (Entry) };
+  MemoryMapNode[0] = (TEST_NODE)TEST_NODE_OF (0, "memory-map", MemoryMap);
+  if (Machine->AicToGic != NULL) {
+    Table[0] = APPLE_AIC_TO_GIC_VERSION;
+    Table[1] = Machine->AicToGicCount;
+    CopyMem (&Table[2], Machine->AicToGic, Machine->AicToGicCount * sizeof (UINT32));
+  }
+
+  mUsed = 0;
+  Node (3, 3);
+  Text ("name", "device-tree");
+  Number ("#address-cells", 2);
+  Number ("#size-cells", 2);
+
+  Node (
+    2 + EditedProperties (Machine, "chosen", Machine->ChosenProperties, Machine->ChosenPropertyCount, FALSE),
+    ((Machine->AicToGic != NULL) ? 1 : 0) + NodeCount (Machine->ChosenNodes, 0, Machine->ChosenNodeCount)
+    );
+  Text ("name", "chosen");
+  Number ("chip-id", Machine->ChipId);
+  EditedProperties (Machine, "chosen", Machine->ChosenProperties, Machine->ChosenPropertyCount, TRUE);
+  if (Machine->AicToGic != NULL) {
+    BuildNodes (Machine, MemoryMapNode, 0, 1);
+  }
+
+  BuildNodes (Machine, Machine->ChosenNodes, 0, Machine->ChosenNodeCount);
+
+  Node (3, (UINT32)Machine->CpuCount);
+  Number ("#address-cells", 1);
+  Number ("#size-cells", 0);
+  Text ("name", "cpus");
+  for (Index = 0; Index < Machine->CpuCount; Index++) {
+    Node (6, 0);
+    Text ("cluster-type", Machine->Cpus[Index].Class);
+    Number ("cpu-id", Machine->Cpus[Index].Number);
+    AsciiSPrint (CpuName, sizeof (CpuName), "cpu%u", Machine->Cpus[Index].Number);
+    Text ("name", CpuName);
+    Text ("state", Machine->Cpus[Index].State);
+    Text ("device_type", "cpu");
+    Number ("reg", Machine->Cpus[Index].Reg);
+  }
+
+  Node (4, NodeCount (Machine->ArmIoNodes, 0, Machine->ArmIoNodeCount));
+  Number ("#address-cells", 2);
+  Text ("name", "arm-io");
+  Prop ("ranges", Machine->Ranges, (UINT32)(Machine->RangeCount * sizeof (Machine->Ranges[0])));
+  Number ("#size-cells", 2);
+  BuildNodes (Machine, Machine->ArmIoNodes, 0, Machine->ArmIoNodeCount);
+}
+
+CONST APPLE_BOOT_INFO *
+BuiltTree (
+  VOID
+  )
+{
+  mBootArgs.phys_base  = (UINT64)(UINTN)gTestGuestMemory;
+  mBootArgs.mem_size   = sizeof (gTestGuestMemory);
+  mInfo.BootArgs       = &mBootArgs;
+  mInfo.DeviceTree     = (dt_node_t *)mTree;
+  mInfo.DeviceTreeSize = (UINT32)mUsed;
+  return &mInfo;
+}

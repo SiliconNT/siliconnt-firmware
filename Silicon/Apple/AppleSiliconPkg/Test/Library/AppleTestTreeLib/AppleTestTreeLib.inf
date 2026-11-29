@@ -1,0 +1,30 @@
+## @file
+# Apple device trees for host-based unit tests: a builder, and the M4 MacBook Pro
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = AppleTestTreeLib
+  FILE_GUID       = 2B7C9E41-6D05-4F83-A2E8-0C5F1B9D7A36
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+  LIBRARY_CLASS   = AppleTestTreeLib|HOST_APPLICATION
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  M4Tree.c
+  TreeBuilder.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  PrintLib

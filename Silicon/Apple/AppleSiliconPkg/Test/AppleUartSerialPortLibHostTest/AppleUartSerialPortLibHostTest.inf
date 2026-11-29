@@ -1,0 +1,33 @@
+## @file
+# Host-based unit tests of AppleUartSerialPortLib without a serial port
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = AppleUartSerialPortLibHostTest
+  FILE_GUID       = 9F4B2A61-7C3E-4D58-A1B0-6E2C9D8F5A47
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  AppleUartSerialPortLibHostTest.c
+  AArch64.h
+  Library/ArmLib.h
+  ../../Library/AppleUartSerialPortLib/AppleUartSerialPortLib.c
+  ../../Library/AppleUartSerialPortLib/AppleUartBase.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  UnitTestFrameworkPkg/UnitTestFrameworkPkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  UnitTestLib

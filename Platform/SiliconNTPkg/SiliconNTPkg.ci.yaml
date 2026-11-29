@@ -1,0 +1,10 @@
+## @file
+# CI configuration for SiliconNTPkg: its host-based unit tests
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+{
+    "HostUnitTestCompilerPlugin": {
+        "DscPath": "Test/SiliconNTPkgHostTest.dsc"
+    }
+}

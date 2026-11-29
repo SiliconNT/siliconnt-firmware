@@ -12,7 +12,7 @@
 #ifndef M4_DEVICES_H_
 #define M4_DEVICES_H_
 
-#include "../../../../Silicon/Apple/AppleSiliconPkg/Test/AppleDTLibHostTest/M4Tree.h"
+#include <Library/AppleTestTreeLib.h>
 
 // /arm-io/ans
 STATIC CONST TEST_PROPERTY mTreeAns[] = {
@@ -376,8 +376,8 @@ STATIC CONST TEST_PROPERTY mTreeMapperMtp[] = {
 // /arm-io of the M4 MacBook Pro with these nodes whole
 //
 STATIC CONST TEST_NODE mArmIoOfM4Whole[] = {
-    TEST_NODE_OF (0, "uart0", mTreeUart0),
-    TEST_NODE_OF (0, "pmgr", mTreePmgr),
+    TEST_NODE_OF (0, "uart0", gTreeUart0),
+    TEST_NODE_OF (0, "pmgr", gTreePmgr),
     TEST_NODE_OF (0, "ans", mTreeAns),
     TEST_NODE_OF (1, "iop-ans-nub", mTreeIopAnsNub),
     TEST_NODE_OF (0, "sart-ans", mTreeSartAns),

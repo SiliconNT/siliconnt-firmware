@@ -13,8 +13,10 @@ step="${1:-build}"
 [ $# -gt 0 ] && shift
 if [ "$step" = setup ]; then
   stuart_setup -c Platform/SiliconNTPkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANGPDB "$@"
-  # The only nested submodules the build needs: MdePkg.dec and MdeModulePkg.dec name
-  # include directories inside them. The others are left out.
-  exec git -C MU_BASECORE submodule update --init --depth 1     MdePkg/Library/MipiSysTLib/mipisyst     MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  # The only nested submodules the build and the host-based unit tests need:
+  # MdePkg.dec, MdeModulePkg.dec and UnitTestFrameworkPkg.dec name include
+  # directories inside them. The others are left out.
+  exec git -C MU_BASECORE submodule update --init --depth 1     MdePkg/Library/MipiSysTLib/mipisyst     MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
+    UnitTestFrameworkPkg/Library/CmockaLib/cmocka UnitTestFrameworkPkg/Library/GoogleTestLib/googletest UnitTestFrameworkPkg/Library/SubhookLib/subhook
 fi
 exec "stuart_$step" -c Platform/SiliconNTPkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANGPDB "$@"

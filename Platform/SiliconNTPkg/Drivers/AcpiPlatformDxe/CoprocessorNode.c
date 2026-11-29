@@ -137,7 +137,7 @@ FindPhandleWalkNode (
 
 //
 // "reg" of the node that "iommu-parent" of the node at Path names: the DART stream
-// the device uses. Nothing when there is no such node.
+// the device uses; Path is in the tree. Nothing when there is no such node.
 //
 STATIC
 VOID
@@ -153,7 +153,7 @@ CopyIommuStream (
   FIND_PHANDLE  Find;
 
   Device = dt_find (Tree, Path);
-  Parent = Device == NULL ? NULL : dt_prop (Device, "iommu-parent", &Length);
+  Parent = dt_prop (Device, "iommu-parent", &Length);
   if ((Parent == NULL) || (Length != sizeof (UINT32))) {
     return;
   }

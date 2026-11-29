@@ -253,6 +253,8 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
   APPLE_BOOT_INFO *BootInfo = AppleGetBootInfo();
   APPLE_CPU Cpus[APPLE_MAX_CPUS];
   UINTN CpuCount;
+  UINTN RedistributorCount = 0;
+  UINTN CpuIndex;
   UINT64 MmioBase;
   UINT64 MmioSize;
   RETURN_STATUS Status;
@@ -269,6 +271,12 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
     return EFI_DEVICE_ERROR;
   }
 
+  for (CpuIndex = 0; CpuIndex < CpuCount; CpuIndex++) {
+    if (Cpus[CpuIndex].Number + 1 > RedistributorCount) {
+      RedistributorCount = Cpus[CpuIndex].Number + 1;
+    }
+  }
+
   DEBUG((
     DEBUG_INFO,
     "%a: device registers 0x%lX .. 0x%lX, %u cores, %u Redistributors\n",
@@ -276,7 +284,7 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
     MmioBase,
     MmioBase + MmioSize,
     (UINT32)CpuCount,
-    (UINT32)EmulatedGicRedistributorCount(Cpus, CpuCount)
+    (UINT32)RedistributorCount
     ));
 
   //ensure we actually have a valid memory map pointer
@@ -315,7 +323,7 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
   // GIC Redistributors, one frame pair per core number (emulated by the EL2 layer)
   VirtualMemoryTable[++Index].PhysicalBase = FixedPcdGet64(PcdGicRedistributorsBase);
   VirtualMemoryTable[Index].VirtualBase    = FixedPcdGet64(PcdGicRedistributorsBase);
-  VirtualMemoryTable[Index].Length         = EMULATED_GIC_REDISTRIBUTOR_SIZE * EmulatedGicRedistributorCount(Cpus, CpuCount);
+  VirtualMemoryTable[Index].Length         = EMULATED_GIC_REDISTRIBUTOR_SIZE * RedistributorCount;
   VirtualMemoryTable[Index].Attributes     = ARM_MEMORY_REGION_ATTRIBUTE_DEVICE;
 
 

@@ -24,11 +24,4 @@
   PrintLib|MdePkg/Library/BasePrintLib/BasePrintLib.inf
 
 [Components]
-  #
-  # The test uses UnitTestLib, not GoogleTest: STATIC stays static, as in the
-  # firmware (UnitTestFrameworkPkgHost.dsc.inc defines it away for GoogleTest).
-  #
-  SiliconNTPkg/Test/AcpiTablesHostTest/AcpiTablesHostTest.inf {
-    <BuildOptions>
-      GCC:*_*_*_CC_FLAGS = -UGOOGLETEST_HOST_UNIT_TEST_BUILD
-  }
+  SiliconNTPkg/Test/AcpiTablesHostTest/AcpiTablesHostTest.inf

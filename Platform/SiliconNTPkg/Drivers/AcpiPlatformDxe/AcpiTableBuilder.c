@@ -99,6 +99,7 @@ MadtBuild (
   UINTN                                                Order[APPLE_MAX_CPUS];
   UINTN                                                BootCores = 0;
   UINT32                                               BootNumber = 0;
+  UINTN                                                RedistributorCount = 0;
   UINTN                                                Index;
   UINTN                                                Other;
   UINTN                                                Swap;
@@ -112,6 +113,10 @@ MadtBuild (
     if (Cpus[Index].Boot) {
       BootCores++;
       BootNumber = Cpus[Index].Number;
+    }
+
+    if (Cpus[Index].Number + 1 > RedistributorCount) {
+      RedistributorCount = Cpus[Index].Number + 1;
     }
   }
 
@@ -181,7 +186,7 @@ MadtBuild (
   Gicr->Length                    = sizeof (EFI_ACPI_6_4_GICR_STRUCTURE);
   Gicr->Reserved                  = EFI_ACPI_RESERVED_WORD;
   Gicr->DiscoveryRangeBaseAddress = RedistributorsBase;
-  Gicr->DiscoveryRangeLength      = (UINT32)(EMULATED_GIC_REDISTRIBUTOR_SIZE * EmulatedGicRedistributorCount (Cpus, CpuCount));
+  Gicr->DiscoveryRangeLength      = (UINT32)(EMULATED_GIC_REDISTRIBUTOR_SIZE * RedistributorCount);
 
   return RETURN_SUCCESS;
 }

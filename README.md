@@ -62,16 +62,19 @@ The image is `Build/SiliconNT-AARCH64/DEBUG_CLANGPDB/FV/SILICONNT_EFI.fd`.
 
 ## Tests
 
-These test programs run on the build host. They need `cc`; the ACPI one also `iasl`
-(`acpica-tools`).
+The host-based unit tests are written the way Project Mu writes them (UnitTestLib, one
+HOST_APPLICATION module per test) and run with `stuart_ci_build`. `stuart_update`
+downloads the tools they build with through NuGet, which on Linux runs on mono.
 
 ```
-Silicon/Apple/AppleSiliconPkg/Test/AppleDTLibHostTest/run.sh   # the device tree reader
-Platform/SiliconNTPkg/Test/AcpiTablesHostTest/run.sh           # MADT, DBG2, DSDT from a device tree
+. .venv/bin/activate
+stuart_update -c .pytool/CISettings.py -a X64 TOOL_CHAIN_TAG=GCC5
+stuart_ci_build -c .pytool/CISettings.py -p SiliconNTPkg,AppleSiliconPkg -t NOOPT -a X64 TOOL_CHAIN_TAG=GCC5 -d HostUnitTestCompilerPlugin=run
 ```
 
-Each prints one line per check and ends with `all N checks passed`; the ACPI one then
-prints `all N DSDTs match the ASL compiler`.
+The tests are under each package's `Test/`: in `SiliconNTPkg` the ACPI tables built
+from a device tree, in `AppleSiliconPkg` the device tree reader. The results are in
+`Build/<package>/HostTest/NOOPT_GCC5/X64/*.result.xml`.
 
 ## Licence
 

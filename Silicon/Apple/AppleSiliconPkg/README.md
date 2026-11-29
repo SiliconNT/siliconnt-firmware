@@ -4,9 +4,9 @@ Everything in this directory was taken from
 [NT-for-ASi/apple_silicon_platforms_mu](https://github.com/NT-for-ASi/apple_silicon_platforms_mu)
 at commit `861dcc490c564bd362197fdd7c30fcf4f7cafd15`, directory
 `Silicon/Apple/AppleSiliconPkg`. `LICENSE` is that repository's licence file. Each
-file keeps the notice it had; some had none. The one exception is `Test/`, which is new here: `Test/AppleDTLibHostTest/run.sh`
-compiles the device tree reader for the host and checks it against device trees it
-builds. The comment at the top of `run.sh` says which file tests what.
+file keeps the notice it had; some had none. The one exception is `Test/`, which is new here: the host-based unit tests of the
+device tree reader, and `Test/Library/AppleTestTreeLib`, which builds the device trees
+the tests of both packages read.
 
 That repository is not an upstream of this one: updates are not followed.
 

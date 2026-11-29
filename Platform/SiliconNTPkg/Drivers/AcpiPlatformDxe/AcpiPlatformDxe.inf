@@ -49,6 +49,7 @@
   ArmLib
   BaseLib
   BaseMemoryLib
+  CompilerIntrinsicsLib
   DebugLib
   MemoryAllocationLib
   PcdLib

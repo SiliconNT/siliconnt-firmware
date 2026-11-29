@@ -24,7 +24,6 @@
   ../../Drivers/AcpiPlatformDxe/AnsNode.c
   ../../Drivers/AcpiPlatformDxe/CoprocessorNode.c
   ../../Drivers/AcpiPlatformDxe/DeviceProperties.c
-  ../../../../Silicon/Apple/AppleSiliconPkg/Library/AppleDTLib/AppleDTLib.c
 
 [Packages]
   EmbeddedPkg/EmbeddedPkg.dec
@@ -35,6 +34,7 @@
   SiliconNTPkg/SiliconNTPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
   AppleTestTreeLib
   BaseLib
   BaseMemoryLib
@@ -45,8 +45,3 @@
 
 [Guids]
   gAppleSiliconPkgBootInfoHobGuid
-
-[BuildOptions]
-  # AppleDTLib.c includes Library/ArmLib.h without using it, and that
-  # header refuses every processor but ARM's.
-  GCC:*_*_*_CC_FLAGS = -DARM_LIB_H_

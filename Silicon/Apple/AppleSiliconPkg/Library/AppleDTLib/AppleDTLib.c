@@ -27,10 +27,8 @@
 
 #include <Base.h>
 #include <PiPei.h>
-#include <Library/ArmLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/PcdLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
 #include <Library/AppleDTLib.h>

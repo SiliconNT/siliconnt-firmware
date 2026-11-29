@@ -17,6 +17,7 @@
 !include UnitTestFrameworkPkg/UnitTestFrameworkPkgHost.dsc.inc
 
 [LibraryClasses]
+  AppleDTLib|AppleSiliconPkg/Library/AppleDTLib/AppleDTLib.inf
   AppleTestTreeLib|AppleSiliconPkg/Test/Library/AppleTestTreeLib/AppleTestTreeLib.inf
   BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
   HobLib|MdePkg/Test/Mock/Library/Stub/StubHobLib/StubHobLib.inf

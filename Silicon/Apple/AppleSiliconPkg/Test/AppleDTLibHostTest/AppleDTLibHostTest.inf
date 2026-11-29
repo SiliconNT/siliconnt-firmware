@@ -17,7 +17,6 @@
 
 [Sources]
   AppleDTLibHostTest.c
-  ../../Library/AppleDTLib/AppleDTLib.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -25,6 +24,7 @@
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
   AppleTestTreeLib
   BaseLib
   BaseMemoryLib
@@ -35,8 +35,3 @@
 
 [Guids]
   gAppleSiliconPkgBootInfoHobGuid
-
-[BuildOptions]
-  # AppleDTLib.c includes Library/ArmLib.h without using it, and that header
-  # refuses every processor but ARM's.
-  GCC:*_*_*_CC_FLAGS = -DARM_LIB_H_

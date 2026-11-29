@@ -29,18 +29,13 @@
   AppleDTLib.c
 
 [Packages]
-  ArmPkg/ArmPkg.dec
   MdeModulePkg/MdeModulePkg.dec
   MdePkg/MdePkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
-  ArmLib
   BaseMemoryLib
-  PcdLib
-  IoLib
   HobLib
-  CompilerIntrinsicsLib
 
 [Guids]
   gAppleSiliconPkgBootInfoHobGuid

@@ -36,6 +36,7 @@
   HobLib
   ArmMmuLib
   AppleDTLib
+  CompilerIntrinsicsLib
 
 [Guids]
   gEfiMemoryTypeInformationGuid

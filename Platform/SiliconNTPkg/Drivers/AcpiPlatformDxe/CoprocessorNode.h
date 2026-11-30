@@ -14,6 +14,12 @@
   docs/design/firmware.md); without that node it does not. What is in and what is not, and why: SiliconNT
   docs/findings/0095.
 
+  The node of MTP also lists, as its last memory resource, "mtp-buffers": memory
+  the firmware reserved for MTP's driver, for the DART page tables and MTP's
+  buffers (SiliconNT docs/design/firmware.md). Since the firmware reserves it only
+  for a node that is made, FindMtpNode() only says whether there is one, and
+  DescribeMtpNode() fills it in with that memory.
+
   The node is made only when every register range and every line can be described.
   Otherwise there is no node, the outcome says why, and the rest of the DSDT is as
   without it; one of the two nodes does not depend on the other. A range the power
@@ -54,17 +60,28 @@ typedef struct {
   RETURN_STATUS               Status;       // of the step that failed
   APPLE_DEVICE                Device;       // what the tree says
   UINTN                       MissingLine;
-  APPLE_MMIO_RANGE            Memory[APPLE_DEVICE_MAX_RANGES];
+  APPLE_MMIO_RANGE            Memory[APPLE_DEVICE_MAX_RANGES + 1];  // and "mtp-buffers"
   UINT32                      Gsiv[APPLE_DEVICE_MAX_LINES];   // of Device.Lines
   DEVICE_PROPERTIES           Properties;
-  DSDT_DEVICE                 Dsdt;         // all 0 unless CoprocessorNodeMade
+  DSDT_DEVICE                 Dsdt;         // all 0 until the node is filled in
 } COPROCESSOR_NODE;
 
-// MTP0, SLNT0002
+// MTP0, SLNT0002: whether there is a node. When there is, DescribeMtpNode() fills it in.
 VOID
 FindMtpNode (
   IN  CONST APPLE_BOOT_INFO  *Info,
   OUT COPROCESSOR_NODE       *Node
+  );
+
+//
+// The node FindMtpNode() made, with Buffers, the memory reserved for MTP's driver,
+// as "mtp-buffers"
+//
+VOID
+DescribeMtpNode (
+  IN     CONST APPLE_BOOT_INFO   *Info,
+  IN     CONST APPLE_MMIO_RANGE  *Buffers,
+  IN OUT COPROCESSOR_NODE        *Node
   );
 
 // SMC0, SLNT0003

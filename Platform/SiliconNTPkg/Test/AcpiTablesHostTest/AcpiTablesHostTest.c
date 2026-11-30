@@ -38,6 +38,11 @@
 #define REDISTRIBUTORS_BASE  0x5100000000ULL
 #define CREATOR_REVISION     1
 
+//
+// The memory reserved for MTP's driver, as AcpiPlatformDxe might find it
+//
+STATIC CONST APPLE_MMIO_RANGE  mMtpBuffers = { 0x10012340000ULL, SIZE_1MB };
+
 STATIC UINT8             mTable[131072];
 STATIC UINT8             mReference[131072];
 STATIC UINT8             mContent[0x100000];
@@ -88,6 +93,7 @@ FindNodes (
   UT_ASSERT_EQUAL (mMtp.Outcome, CoprocessorNodeMade);
   UT_ASSERT_EQUAL (mSmc.Outcome, CoprocessorNodeMade);
   DescribeAns (Info->DeviceTree, &mAns.Node, &mAnsDevice);
+  DescribeMtpNode (Info, &mMtpBuffers, &mMtp);
   return UNIT_TEST_PASSED;
 }
 
@@ -485,14 +491,14 @@ StringsAre (
 #define M4_MTP \
   "MTP0 SLNT0002; 394600000+88000; 394050000+4000; 394800000+C000; 394810000+4000; 394B00000+1000; " \
   "394B14000+1000; 394B30000+1000; 394B34000+1000; 394B28000+1000; 394B2C000+1000; 394C00000+140000; " \
-  "GSIV 287 286 289 288 284 285; 61 properties"
+  "10012340000+100000; GSIV 287 286 289 288 284 285; 61 properties"
 #define M4_SMC_RESOURCES \
   "SMC0 SLNT0003; 38C600000+88000; 38C050000+4000; 38C810000+100; 38DE00000+100000; GSIV 144 143 146 145; "
 
 /**
   The M4 MacBook Pro as AcpiPlatformDxe describes it: the disk controller with its
-  NVMe window behind "nvme-secure-bar" (ans-nvme), MTP with the stream of its DART,
-  and SMC.
+  NVMe window behind "nvme-secure-bar" (ans-nvme), MTP with the stream of its DART
+  and the memory reserved for its driver last (mtp-buffers), and SMC.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -526,7 +532,15 @@ NodesOfM4 (
   UT_ASSERT_TRUE (SecureBar != NULL);
   UT_ASSERT_EQUAL (SecureBar->Kind, DsdtInteger);
   UT_ASSERT_EQUAL (SecureBar->Integer, 1);
-  Stream = FindProperty (&mMtp.Dsdt, "mapper-mtp/reg");
+  Status = STRINGS_ARE (
+             &mMtp.Dsdt,
+             "memory-names",
+             "mtp-0\0mtp-1\0dart-mtp-0\0dart-mtp-1\0dockchannel-mtp-0\0dockchannel-mtp-1\0dockchannel-mtp-2\0"
+             "dockchannel-mtp-3\0dockchannel-mtp-4\0dockchannel-mtp-5\0mtp-sram\0mtp-buffers",
+             12
+             );
+  UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
+  Stream =FindProperty (&mMtp.Dsdt, "mapper-mtp/reg");
   UT_ASSERT_TRUE (Stream != NULL);
   UT_ASSERT_EQUAL (Stream->Kind, DsdtInteger);
   UT_ASSERT_EQUAL (Stream->Integer, 0);

@@ -16,12 +16,14 @@ STATIC CONST CHAR8 *CONST  mMtpPaths[] = { "/arm-io/mtp", "/arm-io/dart-mtp", "/
 STATIC CONST CHAR8 *CONST  mSmcPaths[] = { "/arm-io/smc" };
 
 //
-// _CRS and the names of what is in it
+// _CRS and the names of what is in it. Buffers: the memory reserved for MTP's
+// driver, NULL for SMC.
 //
 STATIC
 VOID
 TakeResources (
-  IN OUT COPROCESSOR_NODE  *Node
+  IN     CONST APPLE_MMIO_RANGE  *Buffers,
+  IN OUT COPROCESSOR_NODE        *Node
   )
 {
   DEVICE_PROPERTIES  *Properties = &Node->Properties;
@@ -42,6 +44,11 @@ TakeResources (
     Fit                   = Fit && AddName (Properties, Node->Device.Ranges[Index].Block, Node->Device.Ranges[Index].Entry);
   }
 
+  if (Buffers != NULL) {
+    Node->Memory[Count++] = *Buffers;
+    Fit                   = Fit && AddName (Properties, "mtp-buffers", APPLE_DEVICE_NO_ENTRY);
+  }
+
   Node->Dsdt.Memory      = Node->Memory;
   Node->Dsdt.MemoryCount = Count;
   Fit                    = Fit && AddNames (Properties, "memory-names", Names, Count);
@@ -56,21 +63,20 @@ TakeResources (
   Fit                  = Fit && AddNames (Properties, "interrupt-names", Names, Node->Device.LineCount);
 
   //
-  // The names are the first in Text, and there are at most APPLE_DEVICE_MAX_RANGES
+  // The names are the first in Text, and there are at most APPLE_DEVICE_MAX_RANGES + 1
   // and APPLE_DEVICE_MAX_LINES of them, all shorter than 32 characters
   //
   ASSERT (Fit);
 }
 
+//
+// Whether there is a node
+//
 STATIC
 VOID
 FindNode (
   IN  CONST APPLE_BOOT_INFO  *Info,
   IN  RETURN_STATUS          (*GetDevice)(IN CONST APPLE_BOOT_INFO *, OUT APPLE_DEVICE *),
-  IN  CONST CHAR8            *Name,
-  IN  CONST CHAR8            *Hid,
-  IN  CONST CHAR8 *CONST     *Paths,
-  IN  UINTN                  PathCount,
   OUT COPROCESSOR_NODE       *Node
   )
 {
@@ -99,10 +105,27 @@ FindNode (
     }
   }
 
-  Node->Outcome   = CoprocessorNodeMade;
+  Node->Outcome = CoprocessorNodeMade;
+}
+
+//
+// The node FindNode() made, filled in
+//
+STATIC
+VOID
+DescribeNode (
+  IN     CONST APPLE_BOOT_INFO   *Info,
+  IN     CONST CHAR8             *Name,
+  IN     CONST CHAR8             *Hid,
+  IN     CONST CHAR8 *CONST      *Paths,
+  IN     UINTN                   PathCount,
+  IN     CONST APPLE_MMIO_RANGE  *Buffers,
+  IN OUT COPROCESSOR_NODE        *Node
+  )
+{
   Node->Dsdt.Name = Name;
   Node->Dsdt.Hid  = Hid;
-  TakeResources (Node);
+  TakeResources (Buffers, Node);
   CopyProperties (Info->DeviceTree, Paths, PathCount, NULL, 0, &Node->Properties);
   Node->Dsdt.Properties    = Node->Properties.Properties;
   Node->Dsdt.PropertyCount = Node->Properties.Count;
@@ -172,11 +195,19 @@ FindMtpNode (
   OUT COPROCESSOR_NODE       *Node
   )
 {
-  FindNode (Info, AppleGetMtp, "MTP0", DSDT_MTP_HID, mMtpPaths, ARRAY_SIZE (mMtpPaths), Node);
-  if (Node->Outcome == CoprocessorNodeMade) {
-    CopyIommuStream (Info->DeviceTree, mMtpPaths[0], &Node->Properties);
-    Node->Dsdt.PropertyCount = Node->Properties.Count;
-  }
+  FindNode (Info, AppleGetMtp, Node);
+}
+
+VOID
+DescribeMtpNode (
+  IN     CONST APPLE_BOOT_INFO   *Info,
+  IN     CONST APPLE_MMIO_RANGE  *Buffers,
+  IN OUT COPROCESSOR_NODE        *Node
+  )
+{
+  DescribeNode (Info, "MTP0", DSDT_MTP_HID, mMtpPaths, ARRAY_SIZE (mMtpPaths), Buffers, Node);
+  CopyIommuStream (Info->DeviceTree, mMtpPaths[0], &Node->Properties);
+  Node->Dsdt.PropertyCount = Node->Properties.Count;
 }
 
 VOID
@@ -185,5 +216,8 @@ FindSmcNode (
   OUT COPROCESSOR_NODE       *Node
   )
 {
-  FindNode (Info, AppleGetSmc, "SMC0", DSDT_SMC_HID, mSmcPaths, ARRAY_SIZE (mSmcPaths), Node);
+  FindNode (Info, AppleGetSmc, Node);
+  if (Node->Outcome == CoprocessorNodeMade) {
+    DescribeNode (Info, "SMC0", DSDT_SMC_HID, mSmcPaths, ARRAY_SIZE (mSmcPaths), NULL, Node);
+  }
 }

@@ -17,6 +17,11 @@
   hold all its node needs. Otherwise the DSDT goes without that node and the log
   says why; the firmware boots on as before.
 
+  For the node of MTP the firmware reserves memory MTP's driver puts the DART page
+  tables and MTP's buffers in (SiliconNT docs/design/firmware.md). MTP goes on
+  writing to its buffers while the driver is unloaded, so the memory stays
+  reserved for the whole boot; Windows does not use it as memory of its own.
+
   All tables are built before the first is installed: a device tree that
   cannot be used leaves the machine without ACPI tables and with the reason in
   the log, not with half of them.
@@ -50,6 +55,15 @@
 
 // The disk controller, MTP and SMC
 #define MAX_DEVICE_COUNT  3
+
+//
+// The memory reserved for MTP's driver, the same on every machine: the device tree
+// does not say how much MTP needs. 1 MiB holds the device addresses MTP used in
+// SiliconNT's tests, 0x8000-0x100000, and the two 16 KiB page tables, L1 and L2,
+// of a DART t8110 (m1n1 1.9.9 src/dart.c). 16 KiB is the page of the DART.
+//
+#define MTP_BUFFERS_SIZE       SIZE_1MB
+#define MTP_BUFFERS_ALIGNMENT  SIZE_16KB
 
 // Tens of KiB together, too much for the stack
 STATIC ANS_NODE          mAns;
@@ -306,6 +320,7 @@ AcpiPlatformEntryPoint (
   UINT64                   BootMpidr;
   CONST DSDT_DEVICE        *Devices[MAX_DEVICE_COUNT];
   UINTN                    DeviceCount;
+  APPLE_MMIO_RANGE         MtpBuffers;
 
   //
   // What the device tree says about the machine
@@ -373,10 +388,20 @@ AcpiPlatformEntryPoint (
   }
 
   FindMtpNode (BootInfo, &mMtp);
-  PrintCoprocessorNode ("MTP0", &mMtp);
   if (mMtp.Outcome == CoprocessorNodeMade) {
+    MtpBuffers.Base = (UINTN)AllocateAlignedReservedPages (EFI_SIZE_TO_PAGES (MTP_BUFFERS_SIZE), MTP_BUFFERS_ALIGNMENT);
+    MtpBuffers.Size = MTP_BUFFERS_SIZE;
+    if (MtpBuffers.Base == 0) {
+      DEBUG ((DEBUG_ERROR, "AcpiPlatformDxe: cannot reserve 0x%lx bytes for MTP's driver. No ACPI tables.\n", MtpBuffers.Size));
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: MTP0 mtp-buffers 0x%lx+0x%lx, reserved\n", MtpBuffers.Base, MtpBuffers.Size));
+    DescribeMtpNode (BootInfo, &MtpBuffers, &mMtp);
     Devices[DeviceCount++] = &mMtp.Dsdt;
   }
+
+  PrintCoprocessorNode ("MTP0", &mMtp);
 
   FindSmcNode (BootInfo, &mSmc);
   PrintCoprocessorNode ("SMC0", &mSmc);

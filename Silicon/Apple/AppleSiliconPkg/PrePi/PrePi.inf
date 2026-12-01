@@ -24,6 +24,7 @@
   MdeModulePkg/MdeModulePkg.dec
   EmbeddedPkg/EmbeddedPkg.dec
   ArmPkg/ArmPkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
@@ -76,4 +77,4 @@
 
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize
   gEmbeddedTokenSpaceGuid.PcdPrePiCpuIoSize
-  gAppleSiliconPkgTokenSpaceGuid.PcdSecPhaseStackSize
+  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize

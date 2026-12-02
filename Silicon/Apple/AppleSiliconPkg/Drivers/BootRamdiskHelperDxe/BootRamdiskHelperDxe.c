@@ -12,7 +12,8 @@
  * SiliconNT: the image is no longer a file embedded in the firmware volume and
  * copied to the heap. The loader puts it into memory and names the range in the
  * "RAMDisk" property of the device tree node /chosen/memory-map; the entry code
- * (PrePi) has reserved that range, and it is registered here where it is.
+ * (PrePi) has reserved that range, and it is registered here where it is. A boot
+ * option for it goes first in BootOrder: with a boot disk the firmware boots from it.
  *
  */
 
@@ -30,9 +31,9 @@
  * @param SystemTable
  * @return
  *
- * EFI_SUCCESS - the RAM disk is registered, or the device tree names no boot disk.
+ * EFI_SUCCESS - the RAM disk is registered and first in BootOrder, or the device tree names no boot disk.
  * EFI_INVALID_PARAMETER - the device tree entry cannot be used (the entry code stops on that, so this is not expected here).
- * Others - the RAM disk protocol was not found, or it refused the range.
+ * Others - the RAM disk protocol was not found, it refused the range, or the boot option was not written.
  */
 EFI_STATUS
 EFIAPI
@@ -46,6 +47,7 @@ BootRamdiskHelperDxeInitialize (
     UINT64 RamDiskSize;
     EFI_RAM_DISK_PROTOCOL *RamdiskProtocol;
     EFI_DEVICE_PATH_PROTOCOL *DevicePath;
+    EFI_BOOT_MANAGER_LOAD_OPTION BootOption;
 
     Status = AppleGetBootRamdisk(AppleGetBootInfo(), &RamDiskBase, &RamDiskSize);
     if (Status == EFI_NOT_FOUND) {
@@ -70,5 +72,22 @@ BootRamdiskHelperDxeInitialize (
     }
 
     DEBUG((DEBUG_INFO, "BootRamdiskHelperDxe: boot disk registered in place, 0x%llx (size 0x%llx)\n", RamDiskBase, RamDiskSize));
+
+    // The boot disk goes first: BDS boots this option before anything else, and finds the
+    // default boot file on the disk as for any whole disk (BmExpandMediaDevicePath()).
+    // Without a boot disk there is no option, and BDS finds the boot file on the SSD
+    Status = EfiBootManagerInitializeLoadOption(&BootOption, LoadOptionNumberUnassigned, LoadOptionTypeBoot, LOAD_OPTION_ACTIVE, L"SiliconNT boot disk", DevicePath, NULL, 0);
+    if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "BootRamdiskHelperDxe: no boot option for the boot disk - %r\n", Status));
+        return Status;
+    }
+    Status = EfiBootManagerAddLoadOptionVariable(&BootOption, 0);
+    EfiBootManagerFreeLoadOption(&BootOption);
+    if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "BootRamdiskHelperDxe: the boot option for the boot disk was not written - %r\n", Status));
+        return Status;
+    }
+
+    DEBUG((DEBUG_INFO, "BootRamdiskHelperDxe: boot disk first in BootOrder\n"));
     return EFI_SUCCESS;
 }

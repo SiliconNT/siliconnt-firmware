@@ -183,6 +183,50 @@ UartNameCleared (
 }
 
 /**
+  What the SMBIOS tables say about a machine, as text in the order of
+  APPLE_MACHINE_INFO; a missing text prints as "<null string>".
+**/
+STATIC
+UNIT_TEST_STATUS
+EFIAPI
+MachineInfo (
+  IN UNIT_TEST_CONTEXT  Context
+  )
+{
+  CONST MACHINE_TEXT  *Case;
+  APPLE_MACHINE_INFO  Info;
+  CHAR8               Text[512];
+
+  Case = Context;
+  BuildMachine (Case->Machine);
+  AppleGetMachineInfo (BuiltTree (), &Info);
+  AsciiSPrint (
+    Text,
+    sizeof (Text),
+    "%a; %a; %a; %a; %a; %a; %a; %x; %lx; %lx; %lx; %a; %a; %a; %u; %u",
+    Info.Manufacturer,
+    Info.Model,
+    Info.SerialNumber,
+    Info.ModelNumber,
+    Info.RegionInfo,
+    Info.TargetType,
+    Info.BoardSerialNumber,
+    Info.ChipId,
+    Info.UniqueChipId,
+    Info.DramBase,
+    Info.DramSize,
+    Info.DramType,
+    Info.DramVendor,
+    Info.SocName,
+    Info.CpuMaxKhz,
+    Info.HasLidSensor
+    );
+  UT_LOG_INFO ("%a\n", Text);
+  UT_ASSERT_EQUAL (AsciiStrCmp (Text, Case->Expected), 0);
+  return UNIT_TEST_PASSED;
+}
+
+/**
   The table of 397 interrupt numbers of the M4 MacBook Pro, and what it maps.
 **/
 STATIC
@@ -454,6 +498,21 @@ STATIC CONST MACHINE_TEXT  mCpusOfOtherText     = {
 };
 
 //
+// The highest step is that of PCPU, the fourth domain, whose steps are in
+// "voltage-states5-sram"
+//
+STATIC CONST MACHINE_TEXT  mInfoOfM4Text = {
+  &gM4,
+  "Apple Inc.; Mac16,1; SERIAL0123; MW2U3; CH/A; J604; MLBSERIAL012345678; "
+  "8132; 123456789ABCD; 10000000000; 400000000; LPDDR5; Micron; Apple M4; 4464000; 1"
+};
+STATIC CONST MACHINE_TEXT  mInfoOfOtherText = {
+  &gOther,
+  "<null string>; <null string>; <null string>; <null string>; <null string>; <null string>; <null string>; "
+  "6000; 0; 0; 0; <null string>; <null string>; <null string>; 0; 0"
+};
+
+//
 // The "reg" entries moved by 0x2_0000_0000 (the first range of /arm-io); dart-mtp-2
 // is in the power manager, ans-2 is empty; the SRAM of MTP is region-id-91
 // (SiliconNT docs/findings/0095)
@@ -505,6 +564,8 @@ main (
   AddTestCase (Machine, "M4 MacBook Pro: serial port, device registers, chip", "M4Machine", M4Machine, NULL, NULL, NULL);
   AddTestCase (Machine, "Serial port in the second range; ranges in any order", "OtherMachine", OtherMachine, NULL, NULL, NULL);
   AddTestCase (Machine, "The name of uart0 cleared: no serial port", "UartNameCleared", UartNameCleared, NULL, NULL, NULL);
+  AddTestCase (Machine, "M4 MacBook Pro: what SMBIOS says about it", "MachineInfo", MachineInfo, NULL, NULL, (VOID *)&mInfoOfM4Text);
+  AddTestCase (Machine, "A tree without what SMBIOS says: all empty", "MachineInfo", MachineInfo, NULL, NULL, (VOID *)&mInfoOfOtherText);
 
   CreateUnitTestSuite (&MemoryMap, Framework, "The memory map", "AppleDTLib.MemoryMap", NULL, NULL);
   AddTestCase (MemoryMap, "M4 MacBook Pro: the table of 397 interrupt numbers", "AicToGic", AicToGic, NULL, NULL, NULL);

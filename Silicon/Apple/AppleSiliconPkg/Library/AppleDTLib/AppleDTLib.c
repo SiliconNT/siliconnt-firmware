@@ -31,6 +31,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
+#include <Library/PrintLib.h>
 #include <Library/AppleDTLib.h>
 
 
@@ -1346,6 +1347,115 @@ RETURN_STATUS AppleGetChipId(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 *ChipId)
         return RETURN_NOT_FOUND;
     }
     return ReadU32(Chosen, "chip-id", ChipId);
+}
+
+#define PERF_DOMAIN_SIZE       28
+#define PERF_DOMAIN_STATES     0     // byte: the N of the domain's "voltage-statesN-sram"
+#define PERF_DOMAIN_NAME       12
+#define PERF_DOMAIN_NAME_SIZE  16
+#define VOLTAGE_STATE_SIZE     8     // a step: the frequency in kHz, then a value not known here
+
+// For AppleGetMachineInfo(): a property of Size bytes into Value, which stays as
+// it is when Node or the property is missing or the property has another length
+STATIC VOID ReadNumber(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT VOID *Value, IN UINTN Size)
+{
+    size_t Length = 0;
+    VOID   *Data  = (Node != NULL) ? dt_prop(Node, Key, &Length) : NULL;
+
+    if(Data == NULL)
+    {
+        return;
+    }
+    if(Length != Size)
+    {
+        DEBUG((DEBUG_WARN, "AppleGetMachineInfo: \"%a\" is %u bytes long, not %u\n", Key, (UINT32)Length, (UINT32)Size));
+        return;
+    }
+    CopyMem(Value, Data, Size);
+}
+
+// For AppleGetMachineInfo(): a text property; NULL when Node or the property is
+// missing or the text is empty or has no zero at its end
+STATIC CONST CHAR8 *ReadText(IN dt_node_t *Node, IN CONST CHAR8 *Key)
+{
+    size_t      Length     = 0;
+    CONST CHAR8 *Data      = (Node != NULL) ? dt_prop(Node, Key, &Length) : NULL;
+    UINTN       TextLength = AsciiStrnLenS(Data, Length);
+
+    if(TextLength == 0)
+    {
+        return NULL;
+    }
+    if(TextLength == Length)
+    {
+        DEBUG((DEBUG_WARN, "AppleGetMachineInfo: \"%a\" has no zero at its end\n", Key));
+        return NULL;
+    }
+    return Data;
+}
+
+// The last step of the performance domain Name of the power manager, in kHz; 0
+// when Pmgr is NULL, has no such domain or no whole steps for it
+STATIC UINT32 HighestStep(IN dt_node_t *Pmgr, IN CONST CHAR8 *Name)
+{
+    size_t      Length      = 0;
+    CONST UINT8 *Domains    = (Pmgr != NULL) ? dt_prop(Pmgr, "perf-domains", &Length) : NULL;
+    size_t      StepsLength = 0;
+    CONST UINT8 *Steps;
+    CHAR8       Key[DT_KEY_LEN];
+    UINT32      Khz;
+    UINTN       Offset;
+
+    for(Offset = 0; Offset + PERF_DOMAIN_SIZE <= Length; Offset += PERF_DOMAIN_SIZE)
+    {
+        if(AsciiStrnCmp((CONST CHAR8 *)Domains + Offset + PERF_DOMAIN_NAME, Name, PERF_DOMAIN_NAME_SIZE) != 0)
+        {
+            continue;
+        }
+        AsciiSPrint(Key, sizeof(Key), "voltage-states%u-sram", Domains[Offset + PERF_DOMAIN_STATES]);
+        Steps = dt_prop(Pmgr, Key, &StepsLength);
+        if(StepsLength == 0 || StepsLength % VOLTAGE_STATE_SIZE != 0)
+        {
+            DEBUG((DEBUG_WARN, "AppleGetMachineInfo: %a: \"%a\" holds no whole steps\n", Name, Key));
+            return 0;
+        }
+        CopyMem(&Khz, Steps + StepsLength - VOLTAGE_STATE_SIZE, sizeof(Khz));
+        return Khz;
+    }
+    return 0;
+}
+
+VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO *Machine)
+{
+    dt_node_t *Root    = Info->DeviceTree;
+    dt_node_t *Chosen  = dt_find(Root, "/chosen");
+    dt_node_t *Product = dt_find(Root, "/product");
+    dt_node_t *Pmgr    = dt_find(Root, "/arm-io/pmgr");
+    dt_node_t *Pmu     = dt_find(Root, "/arm-io/smc/iop-smc-nub/smc-pmu");
+    UINT32    Efficiency;
+    UINT32    Performance;
+    UINT32    LidSensor = 0;
+
+    ZeroMem(Machine, sizeof(*Machine));
+    Machine->Manufacturer      = ReadText(Root, "manufacturer");
+    Machine->Model             = ReadText(Root, "model");
+    Machine->SerialNumber      = ReadText(Root, "serial-number");
+    Machine->ModelNumber       = ReadText(Root, "model-number");
+    Machine->RegionInfo        = ReadText(Root, "region-info");
+    Machine->TargetType        = ReadText(Root, "target-type");
+    Machine->BoardSerialNumber = ReadText(Root, "mlb-serial-number");
+    ReadNumber(Chosen, "chip-id", &Machine->ChipId, sizeof(Machine->ChipId));
+    ReadNumber(Chosen, "unique-chip-id", &Machine->UniqueChipId, sizeof(Machine->UniqueChipId));
+    ReadNumber(Chosen, "dram-base", &Machine->DramBase, sizeof(Machine->DramBase));
+    ReadNumber(Chosen, "dram-size", &Machine->DramSize, sizeof(Machine->DramSize));
+    Machine->DramType          = ReadText(Chosen, "dram-type");
+    Machine->DramVendor        = ReadText(Chosen, "dram-vendor");
+    Machine->SocName           = ReadText(Product, "product-soc-name");
+    Efficiency                 = HighestStep(Pmgr, "ECPU");
+    Performance                = HighestStep(Pmgr, "PCPU");
+    Machine->CpuMaxKhz         = MAX(Efficiency, Performance);
+    ReadNumber(Pmu, "has_lid_open_sensor", &LidSensor, sizeof(LidSensor));
+    Machine->HasLidSensor      = LidSensor != 0;
 }
 
 typedef struct

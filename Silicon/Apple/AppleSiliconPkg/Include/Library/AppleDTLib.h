@@ -219,6 +219,50 @@ RETURN_STATUS AppleGetMmioSpan(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base,
 RETURN_STATUS AppleGetChipId(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 *ChipId);
 
 //
+// What the SMBIOS tables say about the machine, all read in one go; the values
+// on the M4 MacBook Pro in the comments. A text points into the tree and ends
+// with a zero.
+//
+// Unlike the functions above, AppleGetMachineInfo() returns nothing: a text the
+// tree does not have, or has empty, is NULL, and a number it does not have is 0.
+// A property that is there and cannot be used counts as missing and is reported
+// on the debug output: a number of the wrong length, a text without a zero at its
+// end, steps of a length that is not a multiple of 8.
+//
+// The highest frequency comes from the power manager, /arm-io/pmgr (SiliconNT
+// docs/findings/0223). Its "perf-domains" has an entry of 28 bytes for each
+// performance domain: byte 0 is the N of the domain's "voltage-statesN-sram",
+// bytes 12-27 the name, "ECPU" for the efficiency cores and "PCPU" for the
+// performance cores. "voltage-statesN-sram" lists the steps, 8 bytes each, the
+// frequency in kHz in the first 4; the last step is the highest.
+//
+typedef struct
+{
+    // the root node
+    CONST CHAR8 *Manufacturer;          // "manufacturer": "Apple Inc."
+    CONST CHAR8 *Model;                 // "model": "Mac16,1"
+    CONST CHAR8 *SerialNumber;          // "serial-number"
+    CONST CHAR8 *ModelNumber;           // "model-number": "MW2U3"
+    CONST CHAR8 *RegionInfo;            // "region-info": "CH/A"
+    CONST CHAR8 *TargetType;            // "target-type": "J604"
+    CONST CHAR8 *BoardSerialNumber;     // "mlb-serial-number"
+    // /chosen
+    UINT32      ChipId;                 // "chip-id": 0x8132
+    UINT64      UniqueChipId;           // "unique-chip-id", the ECID
+    UINT64      DramBase;               // "dram-base": 1 TiB
+    UINT64      DramSize;               // "dram-size": 16 GiB
+    CONST CHAR8 *DramType;              // "dram-type": "LPDDR5"
+    CONST CHAR8 *DramVendor;            // "dram-vendor": "Micron"
+    // /product
+    CONST CHAR8 *SocName;               // "product-soc-name": "Apple M4"
+    // the power manager and the SMC
+    UINT32      CpuMaxKhz;              // the larger of the last steps of "ECPU" and "PCPU": 4464000
+    BOOLEAN     HasLidSensor;           // "has_lid_open_sensor" of /arm-io/smc/iop-smc-nub/smc-pmu is not 0
+} APPLE_MACHINE_INFO;
+
+VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO *Machine);
+
+//
 // SiliconNT: the boot disk. The loader may put a disk image into memory; it
 // then describes it in the "RAMDisk" property of /chosen/memory-map: base and
 // size, two 64-bit values, like that node's "DeviceTree" and "BootArgs".

@@ -339,11 +339,11 @@ AddProcessor (
   CopyMem (&Record.ProcessorId, &Midr, sizeof (Midr));
 
   //
-  // The family the way Mu's SmbiosGetProcessorFamily2() reads MIDR_EL1: an
-  // Architecture field of 8 or more is Armv8, lower values older ones.
+  // The Architecture field of MIDR_EL1 is 0b1111 on AArch64, which Mu's
+  // SmbiosGetProcessorFamily2() reads as Armv8.
   //
   Record.ProcessorFamily  = ProcessorFamilyIndicatorFamily2;
-  Record.ProcessorFamily2 = (((Midr >> 16) & 0xF) < 8) ? ProcessorFamilyARM : ProcessorFamilyARMv8;
+  Record.ProcessorFamily2 = ProcessorFamilyARMv8;
 
   //
   // The highest step of the cores, from kHz to MHz; 0 when the device tree has

@@ -264,7 +264,9 @@ CONST TEST_MACHINE gM4OneCore = {
 //
 // A made-up machine with another shape: eight cores, two efficiency cores and two
 // clusters of three performance cores, started on core 2; its "ranges" are not in
-// the order of their addresses, one is empty, and the serial port is in the second
+// the order of their addresses, one is empty, and the serial port is in the second.
+// The power manager has a performance domain for each cluster, ECPU0, PCPU0 and
+// PCPU1, the fastest step in the last, and one of SOC that is faster still.
 //
 STATIC CONST TEST_CPU mCpusOfOther[] = {
   { 0, 0x000, "E", "waiting" }, { 1, 0x001, "E", "waiting" }, { 2, 0x100, "P", "running" }, { 3, 0x101, "P", "waiting" },
@@ -282,8 +284,24 @@ STATIC CONST TEST_PROPERTY mUart0OfOther[] = {
   TEST_WORDS ("reg", 0x39200000, 0, 0x4000, 0),
 };
 
+STATIC CONST UINT8 mPerfDomainsOfOther[4 * 28] = {
+  [0 * 28] = 0, [0 * 28 + 12] = 'S', 'O', 'C',
+  [1 * 28] = 1, [1 * 28 + 12] = 'E', 'C', 'P', 'U', '0',
+  [2 * 28] = 2, [2 * 28 + 12] = 'P', 'C', 'P', 'U', '0',
+  [3 * 28] = 3, [3 * 28 + 12] = 'P', 'C', 'P', 'U', '1',
+};
+
+STATIC CONST TEST_PROPERTY mPmgrOfOther[] = {
+  TEST_WORDS ("voltage-states0-sram", 600000, 700, 5000000, 900),
+  TEST_WORDS ("voltage-states1-sram", 1000000, 700, 2000000, 800),
+  TEST_WORDS ("voltage-states2-sram", 3000000, 900),
+  TEST_WORDS ("voltage-states3-sram", 1500000, 800, 3500000, 1000),
+  { "perf-domains", mPerfDomainsOfOther, sizeof (mPerfDomainsOfOther) },
+};
+
 STATIC CONST TEST_NODE mArmIoOfOther[] = {
   TEST_NODE_OF (0, "uart0", mUart0OfOther),
+  TEST_NODE_OF (0, "pmgr", mPmgrOfOther),
 };
 
 CONST TEST_MACHINE gOther = {

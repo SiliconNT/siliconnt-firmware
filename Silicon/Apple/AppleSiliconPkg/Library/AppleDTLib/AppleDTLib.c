@@ -1352,7 +1352,6 @@ RETURN_STATUS AppleGetChipId(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 *ChipId)
 #define PERF_DOMAIN_SIZE       28
 #define PERF_DOMAIN_STATES     0     // byte: the N of the domain's "voltage-statesN-sram"
 #define PERF_DOMAIN_NAME       12
-#define PERF_DOMAIN_NAME_SIZE  16
 #define VOLTAGE_STATE_SIZE     8     // a step: the frequency in kHz, then a value not known here
 
 // For AppleGetMachineInfo(): a property of Size bytes into Value, which stays as
@@ -1394,35 +1393,40 @@ STATIC CONST CHAR8 *ReadText(IN dt_node_t *Node, IN CONST CHAR8 *Key)
     return Data;
 }
 
-// The last step of the performance domain Name of the power manager, in kHz; 0
-// when Pmgr is NULL, has no such domain or no whole steps for it
-STATIC UINT32 HighestStep(IN dt_node_t *Pmgr, IN CONST CHAR8 *Name)
+// The largest last step of the performance domains of the cores, those whose
+// name starts with "ECPU" or "PCPU", in kHz; 0 when Pmgr is NULL or has no such
+// domain with whole steps
+STATIC UINT32 HighestCpuStep(IN dt_node_t *Pmgr)
 {
-    size_t      Length      = 0;
-    CONST UINT8 *Domains    = (Pmgr != NULL) ? dt_prop(Pmgr, "perf-domains", &Length) : NULL;
-    size_t      StepsLength = 0;
-    CONST UINT8 *Steps;
+    size_t      Length  = 0;
+    CONST UINT8 *Domains = (Pmgr != NULL) ? dt_prop(Pmgr, "perf-domains", &Length) : NULL;
+    CONST CHAR8 *Name;
     CHAR8       Key[DT_KEY_LEN];
+    size_t      StepsLength;
+    CONST UINT8 *Steps;
     UINT32      Khz;
+    UINT32      Highest = 0;
     UINTN       Offset;
 
     for(Offset = 0; Offset + PERF_DOMAIN_SIZE <= Length; Offset += PERF_DOMAIN_SIZE)
     {
-        if(AsciiStrnCmp((CONST CHAR8 *)Domains + Offset + PERF_DOMAIN_NAME, Name, PERF_DOMAIN_NAME_SIZE) != 0)
+        Name = (CONST CHAR8 *)Domains + Offset + PERF_DOMAIN_NAME;
+        if(AsciiStrnCmp(Name, "ECPU", 4) != 0 && AsciiStrnCmp(Name, "PCPU", 4) != 0)
         {
             continue;
         }
         AsciiSPrint(Key, sizeof(Key), "voltage-states%u-sram", Domains[Offset + PERF_DOMAIN_STATES]);
-        Steps = dt_prop(Pmgr, Key, &StepsLength);
+        StepsLength = 0;
+        Steps       = dt_prop(Pmgr, Key, &StepsLength);
         if(StepsLength == 0 || StepsLength % VOLTAGE_STATE_SIZE != 0)
         {
-            DEBUG((DEBUG_WARN, "AppleGetMachineInfo: %a: \"%a\" holds no whole steps\n", Name, Key));
-            return 0;
+            DEBUG((DEBUG_WARN, "AppleGetMachineInfo: \"%a\" holds no whole steps\n", Key));
+            continue;
         }
         CopyMem(&Khz, Steps + StepsLength - VOLTAGE_STATE_SIZE, sizeof(Khz));
-        return Khz;
+        Highest = MAX(Highest, Khz);
     }
-    return 0;
+    return Highest;
 }
 
 VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO *Machine)
@@ -1432,8 +1436,6 @@ VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO 
     dt_node_t *Product = dt_find(Root, "/product");
     dt_node_t *Pmgr    = dt_find(Root, "/arm-io/pmgr");
     dt_node_t *Pmu     = dt_find(Root, "/arm-io/smc/iop-smc-nub/smc-pmu");
-    UINT32    Efficiency;
-    UINT32    Performance;
     UINT32    LidSensor = 0;
 
     ZeroMem(Machine, sizeof(*Machine));
@@ -1451,9 +1453,7 @@ VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO 
     Machine->DramType          = ReadText(Chosen, "dram-type");
     Machine->DramVendor        = ReadText(Chosen, "dram-vendor");
     Machine->SocName           = ReadText(Product, "product-soc-name");
-    Efficiency                 = HighestStep(Pmgr, "ECPU");
-    Performance                = HighestStep(Pmgr, "PCPU");
-    Machine->CpuMaxKhz         = MAX(Efficiency, Performance);
+    Machine->CpuMaxKhz         = HighestCpuStep(Pmgr);
     ReadNumber(Pmu, "has_lid_open_sensor", &LidSensor, sizeof(LidSensor));
     Machine->HasLidSensor      = LidSensor != 0;
 }

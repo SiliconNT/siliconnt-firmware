@@ -232,9 +232,12 @@ RETURN_STATUS AppleGetChipId(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 *ChipId)
 // The highest frequency comes from the power manager, /arm-io/pmgr (SiliconNT
 // docs/findings/0223). Its "perf-domains" has an entry of 28 bytes for each
 // performance domain: byte 0 is the N of the domain's "voltage-statesN-sram",
-// bytes 12-27 the name, "ECPU" for the efficiency cores and "PCPU" for the
-// performance cores. "voltage-statesN-sram" lists the steps, 8 bytes each, the
-// frequency in kHz in the first 4; the last step is the highest.
+// bytes 12-27 the name. The domains of the cores are those whose name starts
+// with "ECPU" or "PCPU": on the M4 "ECPU" for the efficiency cores and "PCPU"
+// for the performance cores. A chip with more clusters may number them, the way
+// m1n1 names those clusters "ECPU0", "PCPU0", "PCPU1" and so on (src/cpufreq.c).
+// "voltage-statesN-sram" lists the steps, 8 bytes each, the frequency in kHz in
+// the first 4; the last step is the highest.
 //
 typedef struct
 {
@@ -256,7 +259,7 @@ typedef struct
     // /product
     CONST CHAR8 *SocName;               // "product-soc-name": "Apple M4"
     // the power manager and the SMC
-    UINT32      CpuMaxKhz;              // the larger of the last steps of "ECPU" and "PCPU": 4464000
+    UINT32      CpuMaxKhz;              // the largest last step of the domains of the cores: 4464000
     BOOLEAN     HasLidSensor;           // "has_lid_open_sensor" of /arm-io/smc/iop-smc-nub/smc-pmu is not 0
 } APPLE_MACHINE_INFO;
 

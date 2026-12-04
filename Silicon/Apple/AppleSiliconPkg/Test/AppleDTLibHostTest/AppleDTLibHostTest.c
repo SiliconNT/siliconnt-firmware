@@ -499,7 +499,7 @@ STATIC CONST MACHINE_TEXT  mCpusOfOtherText     = {
 
 //
 // The highest step is that of PCPU, the fourth domain, whose steps are in
-// "voltage-states5-sram"
+// "voltage-states5-sram"; on the other machine that of PCPU1, not that of SOC
 //
 STATIC CONST MACHINE_TEXT  mInfoOfM4Text = {
   &gM4,
@@ -509,7 +509,7 @@ STATIC CONST MACHINE_TEXT  mInfoOfM4Text = {
 STATIC CONST MACHINE_TEXT  mInfoOfOtherText = {
   &gOther,
   "<null string>; <null string>; <null string>; <null string>; <null string>; <null string>; <null string>; "
-  "6000; 0; 0; 0; <null string>; <null string>; <null string>; 0; 0"
+  "6000; 0; 0; 0; <null string>; <null string>; <null string>; 3500000; 0"
 };
 
 //
@@ -565,7 +565,7 @@ main (
   AddTestCase (Machine, "Serial port in the second range; ranges in any order", "OtherMachine", OtherMachine, NULL, NULL, NULL);
   AddTestCase (Machine, "The name of uart0 cleared: no serial port", "UartNameCleared", UartNameCleared, NULL, NULL, NULL);
   AddTestCase (Machine, "M4 MacBook Pro: what SMBIOS says about it", "MachineInfo", MachineInfo, NULL, NULL, (VOID *)&mInfoOfM4Text);
-  AddTestCase (Machine, "A tree without what SMBIOS says: all empty", "MachineInfo", MachineInfo, NULL, NULL, (VOID *)&mInfoOfOtherText);
+  AddTestCase (Machine, "Three clusters: the highest step of their domains; the rest missing", "MachineInfo", MachineInfo, NULL, NULL, (VOID *)&mInfoOfOtherText);
 
   CreateUnitTestSuite (&MemoryMap, Framework, "The memory map", "AppleDTLib.MemoryMap", NULL, NULL);
   AddTestCase (MemoryMap, "M4 MacBook Pro: the table of 397 interrupt numbers", "AicToGic", AicToGic, NULL, NULL, NULL);

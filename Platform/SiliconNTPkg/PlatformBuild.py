@@ -10,6 +10,7 @@
 ##
 import logging
 import os
+import subprocess
 
 from edk2toolext.environment.uefi_build import UefiBuilder
 from edk2toolext.invocables.edk2_platform_build import BuildSettingsManager
@@ -33,6 +34,13 @@ class CommonPlatform:
         "Common/TIANO",
         "Silicon/ARM/TIANO",
     )
+
+
+def _git(*args):
+    """Runs git in the firmware repository and returns what it prints."""
+    return subprocess.run(
+        ["git", "-C", CommonPlatform.WorkspaceRoot, *args],
+        check=True, capture_output=True, text=True).stdout.strip()
 
 
 class SettingsManager(UpdateSettingsManager, SetupSettingsManager):
@@ -109,6 +117,11 @@ class PlatformBuilder(UefiBuilder, BuildSettingsManager):
         self.env.SetValue("ACTIVE_PLATFORM", "SiliconNTPkg/SiliconNT.dsc", "Platform Hardcoded")
         self.env.SetValue("TARGET_ARCH", "AARCH64", "Platform Hardcoded")
         self.env.SetValue("TOOL_CHAIN_TAG", "CLANGPDB", "Only clang has been tried")
+        # The version and release date of the firmware in SMBIOS (SiliconNT.dsc)
+        commit = _git("rev-parse", "--short", "HEAD")
+        date = _git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y")
+        self.env.SetValue("BLD_*_FIRMWARE_COMMIT", commit, "The commit of the firmware repository")
+        self.env.SetValue("BLD_*_FIRMWARE_DATE", date, "The date of that commit")
         return 0
 
     def PlatformPreBuild(self):

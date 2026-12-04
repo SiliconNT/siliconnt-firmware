@@ -32,6 +32,14 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = SiliconNTPkg/SiliconNT.fdf
 
+  # SHA-1 for the UUID SmbiosInfoDxe works out: Mu's shared crypto driver in DXE,
+  # in TINY_SHA, its flavour with only the SHA hashes. The pinned Mu declares
+  # the package and stuart sets SHARED_CRYPTO_PATH (BaseCryptoDriver_ext_dep.json)
+  DEFINE DXE_CRYPTO_SERVICES     = TINY_SHA
+  DEFINE DXE_CRYPTO_ARCH         = AARCH64
+
+!include $(SHARED_CRYPTO_PATH)/Driver/Bin/CryptoDriver.inc.dsc
+
 [BuildOptions.common]
   *_CLANGPDB_AARCH64_CC_FLAGS = -Wno-unused-const-variable -Wno-sometimes-uninitialized -D CLANG
   *_CLANGPDB_AARCH64_DLINK_FLAGS = /ALIGN:0x1000 /FILEALIGN:0x1000
@@ -57,7 +65,10 @@
 
 [PcdsFixedAtBuild.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVendor|L"SiliconNT"
-  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"0.1"
+  # PlatformBuild.py passes the commit of this repository and the date of that
+  # commit (mm/dd/yyyy), for the firmware table of SMBIOS
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"0.1-$(FIRMWARE_COMMIT)"
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareReleaseDateString|L"$(FIRMWARE_DATE)"
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"Apple "
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x494645454c505041

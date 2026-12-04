@@ -25,3 +25,4 @@
 
 [Components]
   AppleSiliconPkg/Test/AppleDTLibHostTest/AppleDTLibHostTest.inf
+  AppleSiliconPkg/Test/MachineUuidHostTest/MachineUuidHostTest.inf

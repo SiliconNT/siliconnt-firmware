@@ -1,848 +1,550 @@
 /** @file
-  SMBIOS Table for Apple Silicon ARM platforms
-  Derived from the SurfaceDuoPkg version of the package
+  The SMBIOS tables of the machine the firmware runs on: firmware (Type 0), system
+  (1), baseboard (2), chassis (3), processor (4), memory (16, 17, 19) and boot
+  status (32), in the format of DSP0134. Each record is put together at boot from
+  the Apple device tree, MIDR_EL1 and the PCDs the build sets (SiliconNT
+  docs/design/firmware.md, "SMBIOS").
 
-  Note SMBIOS 2.7.1 Required structures:
-    BIOS Information (Type 0)
-    System Information (Type 1)
-    Board Information (Type 2)
-    System Enclosure (Type 3)
-    Processor Information (Type 4) - CPU Driver
-    Cache Information (Type 7) - For cache that is external to processor
-    System Slots (Type 9) - If system has slots
-    Physical Memory Array (Type 16)
-    Memory Device (Type 17) - For each socketed system-memory Device
-    Memory Array Mapped Address (Type 19) - One per contiguous block per
-Physical Memroy Array System Boot Information (Type 32)
+  A string the device tree does not have gets string number 0. A field with no
+  verified source holds what DSP0134 gives for "unknown". The records have the
+  fields of SMBIOS 3.3, the version Mu's SmbiosDxe puts in the entry point
+  (PcdSmbiosVersion).
 
-
-  Copyright (c), 2017, Andrey Warkentin <andrey.warkentin@gmail.com>
-  Copyright (c), 2018, Bingxing Wang <uefi-oss-projects@imbushuo.net>
-  Copyright (c), Microsoft Corporation. All rights reserved.
-
-  This program and the accompanying materials
-  are licensed and made available under the terms and conditions of the BSD
-License which accompanies this distribution.  The full text of the license may
-be found at http://opensource.org/licenses/bsd-license.php
-
-  THE PROGRAM IS DISTRIBUTED UNDER THE BSD LICENSE ON AN "AS IS" BASIS,
-  WITHOUT WARRANTIES OR REPRESENTATIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED.
-
-
-  Copyright (c) 2012, Apple Inc. All rights reserved.<BR>
-  Copyright (c) 2013 Linaro.org
-  This program and the accompanying materials
-  are licensed and made available under the terms and conditions of the BSD
-License which accompanies this distribution.  The full text of the license may
-be found at http://opensource.org/licenses/bsd-license.php
-
-  THE PROGRAM IS DISTRIBUTED UNDER THE BSD LICENSE ON AN "AS IS" BASIS,
-  WITHOUT WARRANTIES OR REPRESENTATIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED.
-
+  SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#include <Base.h>
-#include <Guid/SmBios.h>
+#include <Uefi.h>
 #include <IndustryStandard/SmBios.h>
 #include <Protocol/Smbios.h>
 
+#include <Library/AppleDTLib.h>
+#include <Library/ArmLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
-#include <Library/PrintLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiDriverEntryPoint.h>
-#include <Library/UefiLib.h>
-#include <Library/AppleDTLib.h>
 
-/* Used to read chip serial number */
-//#include <Protocol/EFIChipInfo.h>
+#include "MachineUuid.h"
 
-/* Used to read UEFI release information */
+//
+// The strings of one record, numbered from 1 in the order they are added. No
+// record here has more than four.
+//
+typedef struct {
+  CONST CHAR8    *Text[4];
+  UINTN          Count;
+} RECORD_STRINGS;
 
-
-/***********************************************************************
-        SMBIOS data definition  TYPE0  BIOS Information
-************************************************************************/
-SMBIOS_TABLE_TYPE0 mBIOSInfoType0 = {
-    {EFI_SMBIOS_TYPE_BIOS_INFORMATION, sizeof(SMBIOS_TABLE_TYPE0), 0},
-    1,      // Vendor String
-    2,      // BiosVersion String
-    0xE000, // BiosSegment
-    3,      // BiosReleaseDate String
-    0x7F,   // BiosSize
-    {
-        // BiosCharacteristics
-        0, //  Reserved                          :2;  ///< Bits 0-1.
-        0, //  Unknown                           :1;
-        0, //  BiosCharacteristicsNotSupported   :1;
-        0, //  IsaIsSupported                    :1;
-        0, //  McaIsSupported                    :1;
-        0, //  EisaIsSupported                   :1;
-        1, //  PciIsSupported                    :1;
-        0, //  PcmciaIsSupported                 :1;
-        0, //  PlugAndPlayIsSupported            :1;
-        0, //  ApmIsSupported                    :1;
-        1, //  BiosIsUpgradable                  :1;
-        1, //  BiosShadowingAllowed              :1;
-        0, //  VlVesaIsSupported                 :1;
-        0, //  EscdSupportIsAvailable            :1;
-        0, //  BootFromCdIsSupported             :1;
-        1, //  SelectableBootIsSupported         :1;
-        0, //  RomBiosIsSocketed                 :1;
-        0, //  BootFromPcmciaIsSupported         :1;
-        1, //  EDDSpecificationIsSupported       :1;
-        1, //  JapaneseNecFloppyIsSupported      :1;
-        0, //  JapaneseToshibaFloppyIsSupported  :1;
-        0, //  Floppy525_360IsSupported          :1;
-        0, //  Floppy525_12IsSupported           :1;
-        0, //  Floppy35_720IsSupported           :1;
-        0, //  Floppy35_288IsSupported           :1;
-        1, //  PrintScreenIsSupported            :1;
-        1, //  Keyboard8042IsSupported           :1;
-        0, //  SerialIsSupported                 :1;
-        0, //  PrinterIsSupported                :1;
-        0, //  CgaMonoIsSupported                :1;
-        0, //  NecPc98                           :1;
-        0 //  ReservedForVendor                 :32; ///< Bits 32-63. Bits 32-47
-          //  reserved for BIOS vendor
-          ///< and bits 48-63 reserved for System Vendor.
-    },
-    {
-        // BIOSCharacteristicsExtensionBytes[]
-        0x03, //  AcpiIsSupported                   :1;
-              //  UsbLegacyIsSupported              :1;
-              //  AgpIsSupported                    :1;
-              //  I2OBootIsSupported                :1;
-              //  Ls120BootIsSupported              :1;
-              //  AtapiZipDriveBootIsSupported      :1;
-              //  Boot1394IsSupported               :1;
-              //  SmartBatteryIsSupported           :1;
-              //  BIOSCharacteristicsExtensionBytes[1]
-        0x05, //  BiosBootSpecIsSupported              :1;
-              //  FunctionKeyNetworkBootIsSupported    :1;
-              //  TargetContentDistributionEnabled     :1;
-              //  UefiSpecificationSupported           :1;
-              //  VirtualMachineSupported              :1;
-              //  ExtensionByte2Reserved               :3;
-    },
-    0x01, // SystemBiosMajorRelease
-    0x05, // SystemBiosMinorRelease
-    0xFF, // EmbeddedControllerFirmwareMajorRelease
-    0xFF, // EmbeddedControllerFirmwareMinorRelease
-};
-
-CHAR8 *mBIOSInfoType0Strings[] = {"Apple Silicon Windows Project Dev", // Vendor String
-                                  "Placeholder Version", // BiosVersion String
-                                  "Placeholder Release Date", // BiosReleaseDate String
-                                  NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE1  System Information
-************************************************************************/
-SMBIOS_TABLE_TYPE1 mSysInfoType1 = {
-    {EFI_SMBIOS_TYPE_SYSTEM_INFORMATION, sizeof(SMBIOS_TABLE_TYPE1), 0},
-    1, // Manufacturer String
-    2, // ProductName String
-    3, // Version String
-    4, // SerialNumber String
-    {
-        0xc08ac5fb,
-        0x2a54,
-        0x4369,
-        {
-            0x8c,
-            0x51,
-            0xaf,
-            0x7d,
-            0x06,
-            0x0a,
-            0x93,
-            0xcc,
-        },
-    },
-    SystemWakeupTypeUnknown,
-    5, // SKUNumber String
-    6, // Family String
-};
-CHAR8 *mSysInfoType1Strings[] = {
-    "Apple Inc.", "Not Specified", "Not Specified", "Not Specified",
-    "Not Specified",      "Not Specified",        NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE2  Board Information
-************************************************************************/
-SMBIOS_TABLE_TYPE2 mBoardInfoType2 = {
-    {EFI_SMBIOS_TYPE_BASEBOARD_INFORMATION, sizeof(SMBIOS_TABLE_TYPE2), 0},
-    1, // Manufacturer String
-    2, // ProductName String
-    3, // Version String
-    4, // SerialNumber String
-    5, // AssetTag String
-    {
-        // FeatureFlag
-        1, //  Motherboard           :1;
-        0, //  RequiresDaughterCard  :1;
-        0, //  Removable             :1;
-        0, //  Replaceable           :1;
-        0, //  HotSwappable          :1;
-        0, //  Reserved              :3;
-    },
-    6,                        // LocationInChassis String
-    0,                        // ChassisHandle;
-    BaseBoardTypeMotherBoard, // BoardType;
-    0,                        // NumberOfContainedObjectHandles;
-    {0}                       // ContainedObjectHandles[1];
-};
-CHAR8 *mBoardInfoType2Strings[] = {
-    "Apple Inc.", "Not Specified", "Not Specified", "Not Specified", "Not Specified", "Not Specified", NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE3  Enclosure Information
-************************************************************************/
-SMBIOS_TABLE_TYPE3 mEnclosureInfoType3 = {
-    {EFI_SMBIOS_TYPE_SYSTEM_ENCLOSURE, sizeof(SMBIOS_TABLE_TYPE3), 0},
-    1,                         // Manufacturer String
-    0x0A,                      // Type; Laptop
-    2,                         // Version String
-    3,                         // SerialNumber String
-    4,                         // AssetTag String
-    ChassisStateUnknown,       // BootupState;
-    ChassisStateUnknown,       // PowerSupplyState;
-    ChassisStateUnknown,       // ThermalState;
-    ChassisStateUnknown,       // SecurityStatus;
-    {0, 0, 0, 0},              // OemDefined[4];
-    0,                         // Height;
-    0,                         // NumberofPowerCords;
-    0,                         // ContainedElementCount;
-    0,                         // ContainedElementRecordLength;
-    {{0}},                     // ContainedElements[1];
-};
-CHAR8 *mEnclosureInfoType3Strings[] = {"Apple Inc.", "Not Specified", "Not Specified", "Not Specified",
-                                       NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE4  Processor Information
-************************************************************************/
-SMBIOS_TABLE_TYPE4 mProcessorInfoType4 = {
-    {EFI_SMBIOS_TYPE_PROCESSOR_INFORMATION, sizeof(SMBIOS_TABLE_TYPE4), 0},
-    1,                // Socket String
-    CentralProcessor, // ProcessorType;				      ///< The
-                      // enumeration value from PROCESSOR_TYPE_DATA.
-    ProcessorFamilyIndicatorFamily2, // ProcessorFamily;        ///< The
-                                     // enumeration value from
-                                     // PROCESSOR_FAMILY2_DATA.
-    2,                               // ProcessorManufacture String;
-    {                                // ProcessorId;
-     {
-         // PROCESSOR_SIGNATURE
-         0, //  ProcessorSteppingId:4;
-         0, //  ProcessorModel:     4;
-         0, //  ProcessorFamily:    4;
-         0, //  ProcessorType:      2;
-         0, //  ProcessorReserved1: 2;
-         0, //  ProcessorXModel:    4;
-         0, //  ProcessorXFamily:   8;
-         0, //  ProcessorReserved2: 4;
-     },
-
-     {
-         // PROCESSOR_FEATURE_FLAGS
-         0, //  ProcessorFpu       :1;
-         0, //  ProcessorVme       :1;
-         0, //  ProcessorDe        :1;
-         0, //  ProcessorPse       :1;
-         0, //  ProcessorTsc       :1;
-         0, //  ProcessorMsr       :1;
-         0, //  ProcessorPae       :1;
-         0, //  ProcessorMce       :1;
-         0, //  ProcessorCx8       :1;
-         0, //  ProcessorApic      :1;
-         0, //  ProcessorReserved1 :1;
-         0, //  ProcessorSep       :1;
-         0, //  ProcessorMtrr      :1;
-         0, //  ProcessorPge       :1;
-         0, //  ProcessorMca       :1;
-         0, //  ProcessorCmov      :1;
-         0, //  ProcessorPat       :1;
-         0, //  ProcessorPse36     :1;
-         0, //  ProcessorPsn       :1;
-         0, //  ProcessorClfsh     :1;
-         0, //  ProcessorReserved2 :1;
-         0, //  ProcessorDs        :1;
-         0, //  ProcessorAcpi      :1;
-         0, //  ProcessorMmx       :1;
-         0, //  ProcessorFxsr      :1;
-         0, //  ProcessorSse       :1;
-         0, //  ProcessorSse2      :1;
-         0, //  ProcessorSs        :1;
-         0, //  ProcessorReserved3 :1;
-         0, //  ProcessorTm        :1;
-         0, //  ProcessorReserved4 :2;
-     }},
-    3, // ProcessorVersion String;
-    {
-        // Voltage;
-        0, // ProcessorVoltageCapability5V        :1;
-        0, // ProcessorVoltageCapability3_3V      :1;
-        0, // ProcessorVoltageCapability2_9V      :1;
-        0, // ProcessorVoltageCapabilityReserved  :1; ///< Bit 3, must be zero.
-        0, // ProcessorVoltageReserved            :3; ///< Bits 4-6, must be
-           // zero.
-        0  // ProcessorVoltageIndicateLegacy      :1;
-    },
-    0,                     // ExternalClock;
-    3228,                  // MaxSpeed;
-    0,                  // CurrentSpeed;
-    0x41,                  // Status;
-    ProcessorUpgradeOther, // ProcessorUpgrade;      ///< The enumeration value
-                           // from PROCESSOR_UPGRADE.
-    0,                     // L1CacheHandle;
-    0,                     // L2CacheHandle;
-    0,                     // L3CacheHandle;
-    0,                     // SerialNumber;
-    0,                     // AssetTag;
-    4,                     // PartNumber;
-    6, // CoreCount; (note - for Apple platforms, on all we will default to 6 cores, this will get changed by the code to the right value)
-    6, // EnabledCoreCount;
-    6, // ThreadCount;
-    0xAC,                        // ProcessorCharacteristics;
-    ProcessorFamilyARM,          // ARM Processor Family;
-};
-
-CHAR8 *mProcessorInfoType4Strings[] = {
-    "Apple", "Apple Inc.", "Not Specified",
-    "Not Specified", NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
-SMBIOS_TABLE_TYPE7 mCacheInfoType7_L1IC = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0280, // Cache Configuration
-    0x0140, // Maximum Size 320k
-    0x0140, // Install Size 320k
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeInstruction,      // System Cache Type
-    CacheAssociativity16Way // Associativity
-};
-CHAR8 *mCacheInfoType7_L1IC_Strings[] = {"Combined L1 Instruction Cache", NULL};
-
-
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
-SMBIOS_TABLE_TYPE7 mCacheInfoType7_L1DC = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0280, // Cache Configuration
-    0x0c0, // Maximum Size 192k
-    0x0c0, // Install Size 192k
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeData,      // System Cache Type
-    CacheAssociativity16Way // Associativity
-};
-CHAR8 *mCacheInfoType7_L1DC_Strings[] = {"Combined L1 Data Cache", NULL};
-
-
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
-SMBIOS_TABLE_TYPE7 mCacheInfoType7_L2C = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0281, // Cache Configuration
-    0x8100, // Maximum Size 16M, (64k * 256 pages)
-    0x8100, // Install Size 16M
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeUnified,      // System Cache Type
-    CacheAssociativity8Way // Associativity
-};
-CHAR8 *mCacheInfoType7_L2C_Strings[] = {"Combined L2 Cache", NULL};
-
-
-
-/***********************************************************************
-        SMBIOS data definition  TYPE7  Cache Information
-************************************************************************/
-//NOTE: M1 does not have traditional L3 cache, but the last level system cache is functionally
-//identical
-SMBIOS_TABLE_TYPE7 mCacheInfoType7_L3C = {
-    {EFI_SMBIOS_TYPE_CACHE_INFORMATION, sizeof(SMBIOS_TABLE_TYPE7), 0},
-    1,      // SocketDesignation String
-    0x0282, // Cache Configuration
-    0x8080, // Maximum Size 8M
-    0x8080, // Install Size 8M
-    {
-        // Supported SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    {
-        // Current SRAM Type
-        0, // Other             :1
-        0, // Unknown           :1
-        0, // NonBurst          :1
-        0, // Burst             :1
-        0, // PiplelineBurst    :1
-        0, // Synchronous       :1
-        0, // Asynchronous      :1
-        0  // Reserved          :9
-    },
-    0,                     // Cache Speed unknown
-    CacheErrorParity,      // Error Correction Multi
-    CacheTypeUnified,      // System Cache Type
-    CacheAssociativity8Way // Associativity
-};
-CHAR8 *mCacheInfoType7_L3CStrings[] = {"L3/System Shared Cache", NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE16  Physical Memory ArrayInformation
-************************************************************************/
-SMBIOS_TABLE_TYPE16 mPhyMemArrayInfoType16 = {
-    {EFI_SMBIOS_TYPE_PHYSICAL_MEMORY_ARRAY, sizeof(SMBIOS_TABLE_TYPE16), 0},
-    MemoryArrayLocationSystemBoard, // Location;                       ///< The
-                                    // enumeration value from
-                                    // MEMORY_ARRAY_LOCATION.
-    MemoryArrayUseSystemMemory,     // Use;                            ///< The
-                                    // enumeration value from MEMORY_ARRAY_USE.
-    MemoryErrorCorrectionNone,      // MemoryErrorCorrection;          ///< The
-                                    // enumeration value from
-                                    // MEMORY_ERROR_CORRECTION.
-    0x80000000,                     // MaximumCapacity;
-    0xFFFE,                         // MemoryErrorInformationHandle;
-    1,                              // NumberOfMemoryDevices;
-    0x200000000ULL,                 // ExtendedMaximumCapacity;
-};
-CHAR8 *mPhyMemArrayInfoType16Strings[] = {NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE17  Memory Device Information
-************************************************************************/
-SMBIOS_TABLE_TYPE17 mMemDevInfoType17 = {
-    {EFI_SMBIOS_TYPE_MEMORY_DEVICE, sizeof(SMBIOS_TABLE_TYPE17), 0},
-    0, // MemoryArrayHandle; // Should match SMBIOS_TABLE_TYPE16.Handle,
-       // initialized at runtime, refer to PhyMemArrayInfoUpdateSmbiosType16()
-    0xFFFE, // MemoryErrorInformationHandle;
-    0xFFFF, // TotalWidth;
-    0xFFFF, // DataWidth;
-    0x2000, // Size; // When bit 15 is 0: Size in MB
-            // When bit 15 is 1: Size in KB, and continues in ExtendedSize
-    MemoryFormFactorRowOfChips, // FormFactor;                     ///< The
-                                // enumeration value from MEMORY_FORM_FACTOR.
-    0xff,                       // DeviceSet;
-    0,                          // DeviceLocator String
-    1,                          // BankLocator String
-    MemoryTypeLpddr4, // MemoryType;                     ///< The enumeration
-                      // value from MEMORY_DEVICE_TYPE.
-    {
-        // TypeDetail;
-        0, // Reserved        :1;
-        0, // Other           :1;
-        1, // Unknown         :1;
-        0, // FastPaged       :1;
-        0, // StaticColumn    :1;
-        0, // PseudoStatic    :1;
-        0, // Rambus          :1;
-        0, // Synchronous     :1;
-        0, // Cmos            :1;
-        0, // Edo             :1;
-        0, // WindowDram      :1;
-        0, // CacheDram       :1;
-        0, // Nonvolatile     :1;
-        0, // Registered      :1;
-        0, // Unbuffered      :1;
-        0, // Reserved1       :1;
-    },
-    4266, // Speed;
-    2,    // Manufacturer String
-    3,    // SerialNumber String
-    4,    // AssetTag String
-    5,    // PartNumber String
-    0,    // Attributes;
-    0,    // ExtendedSize;
-    0,    // ConfiguredMemoryClockSpeed;
-};
-
-CHAR8 *mMemDevInfoType17Strings[] = {"On SoC", "Bank 0", "Micron", "Not Specified", "Not Specified", "H9HKNNNEBMAVAR-NEH", NULL};
-
-/***********************************************************************
-        SMBIOS data definition  TYPE19  Memory Array Mapped Address Information
-************************************************************************/
-SMBIOS_TABLE_TYPE19 mMemArrMapInfoType19 = {
-    {
-        EFI_SMBIOS_TYPE_MEMORY_ARRAY_MAPPED_ADDRESS,
-        sizeof(SMBIOS_TABLE_TYPE19),
-        0,
-    },
-    0xFFFFFFFF, // StartingAddress;
-    0xFFFFFFFF, // EndingAddress;
-    0,          // MemoryArrayHandle;
-    0,          // PartitionWidth;
-    0x800000000,          // ExtendedStartingAddress;
-    0xA00000000,          // ExtendedEndingAddress;
-};
-CHAR8 *mMemArrMapInfoType19Strings[] = {NULL};
+STATIC EFI_SMBIOS_PROTOCOL  *mSmbios;
 
 /**
+  Adds a string to the strings of a record.
 
-  Create SMBIOS record.
-
-  Converts a fixed SMBIOS structure and an array of pointers to strings into
-  an SMBIOS record where the strings are cat'ed on the end of the fixed record
-  and terminated via a double NULL and add to SMBIOS table.
-
-  SMBIOS_TABLE_TYPE32 gSmbiosType12 = {
-    { EFI_SMBIOS_TYPE_SYSTEM_CONFIGURATION_OPTIONS, sizeof
-(SMBIOS_TABLE_TYPE12), 0 }, 1 // StringCount
-  };
-
-  CHAR8 *gSmbiosType12Strings[] = {
-    "Not Found",
-    NULL
-  };
-
-  ...
-
-  LogSmbiosData (
-    (EFI_SMBIOS_TABLE_HEADER*)&gSmbiosType12,
-    gSmbiosType12Strings
-    );
-
-  @param  Template    Fixed SMBIOS structure, required.
-  @param  StringPack  Array of strings to convert to an SMBIOS string pack.
-                      NULL is OK.
-  @param  DataSmbiosHande  The new SMBIOS record handle .
-                      NULL is OK.
+  @return  The number of the string in the record, or 0 when Text is NULL: the
+           field then has no string.
 **/
-
-EFI_STATUS
-EFIAPI
-LogSmbiosData(
-    IN EFI_SMBIOS_TABLE_HEADER *Template, IN CHAR8 **StringPack,
-    OUT EFI_SMBIOS_HANDLE *DataSmbiosHande)
+STATIC
+SMBIOS_TABLE_STRING
+AddString (
+  IN OUT RECORD_STRINGS  *Strings,
+  IN     CONST CHAR8     *Text
+  )
 {
-  EFI_STATUS               Status;
-  EFI_SMBIOS_PROTOCOL *    Smbios;
-  EFI_SMBIOS_HANDLE        SmbiosHandle;
-  EFI_SMBIOS_TABLE_HEADER *Record;
-  UINTN                    Index;
-  UINTN                    StringSize;
-  UINTN                    Size;
-  CHAR8 *                  Str;
+  if (Text == NULL) {
+    return 0;
+  }
+
+  ASSERT (Strings->Count < ARRAY_SIZE (Strings->Text));
+  Strings->Text[Strings->Count] = Text;
+  Strings->Count++;
+  return (SMBIOS_TABLE_STRING)Strings->Count;
+}
+
+/**
+  Adds a record to the SMBIOS tables: Header->Length bytes from Header, then the
+  strings, each ending with a zero, then one more zero (DSP0134 6.1.3).
+
+  @param[in]  Header   The formatted part of the record.
+  @param[in]  Strings  Its strings.
+  @param[out] Handle   The handle of the record. Optional.
+**/
+STATIC
+EFI_STATUS
+AddRecord (
+  IN  EFI_SMBIOS_TABLE_HEADER  *Header,
+  IN  CONST RECORD_STRINGS     *Strings,
+  OUT EFI_SMBIOS_HANDLE        *Handle  OPTIONAL
+  )
+{
+  EFI_STATUS         Status;
+  UINT8              *Record;
+  UINT8              *End;
+  UINTN              Size;
+  UINTN              Index;
+  EFI_SMBIOS_HANDLE  NewHandle;
 
   //
-  // Locate Smbios protocol.
+  // Two zeros at the end: a record without strings needs both, one with strings
+  // only the first.
   //
-  Status = gBS->LocateProtocol(&gEfiSmbiosProtocolGuid, NULL, (VOID **)&Smbios);
-
-  if (EFI_ERROR(Status)) {
-    return Status;
+  Size = Header->Length + 2;
+  for (Index = 0; Index < Strings->Count; Index++) {
+    Size += AsciiStrSize (Strings->Text[Index]);
   }
 
-  // Calculate the size of the fixed record and optional string pack
-
-  Size = Template->Length;
-  if (StringPack == NULL) {
-    // At least a double null is required
-    Size += 2;
-  }
-  else {
-    for (Index = 0; StringPack[Index] != NULL; Index++) {
-      StringSize = AsciiStrSize(StringPack[Index]);
-      Size += StringSize;
-    }
-    if (StringPack[0] == NULL) {
-      // At least a double null is required
-      Size += 1;
-    }
-
-    // Don't forget the terminating double null
-    Size += 1;
-  }
-
-  // Copy over Template
-  Record = (EFI_SMBIOS_TABLE_HEADER *)AllocateZeroPool(Size);
+  Record = AllocateZeroPool (Size);
   if (Record == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
-  CopyMem(Record, Template, Template->Length);
 
-  // Append string pack
-  Str = ((CHAR8 *)Record) + Record->Length;
-
-  for (Index = 0; StringPack[Index] != NULL; Index++) {
-    StringSize = AsciiStrSize(StringPack[Index]);
-    CopyMem(Str, StringPack[Index], StringSize);
-    Str += StringSize;
+  CopyMem (Record, Header, Header->Length);
+  End = Record + Header->Length;
+  for (Index = 0; Index < Strings->Count; Index++) {
+    CopyMem (End, Strings->Text[Index], AsciiStrSize (Strings->Text[Index]));
+    End += AsciiStrSize (Strings->Text[Index]);
   }
 
-  *Str         = 0;
-  SmbiosHandle = SMBIOS_HANDLE_PI_RESERVED;
-  Status       = Smbios->Add(Smbios, gImageHandle, &SmbiosHandle, Record);
-
-  if ((Status == EFI_SUCCESS) && (DataSmbiosHande != NULL)) {
-    *DataSmbiosHande = SmbiosHandle;
+  NewHandle = SMBIOS_HANDLE_PI_RESERVED;
+  Status    = mSmbios->Add (mSmbios, gImageHandle, &NewHandle, (EFI_SMBIOS_TABLE_HEADER *)Record);
+  FreePool (Record);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "SmbiosInfoDxe: cannot add the table of type %u: %r\n", Header->Type, Status));
+    return Status;
   }
 
-  ASSERT_EFI_ERROR(Status);
-  FreePool(Record);
+  if (Handle != NULL) {
+    *Handle = NewHandle;
+  }
+
+  return EFI_SUCCESS;
+}
+
+/**
+  The firmware (Type 0): its vendor, version and release date, which the build
+  sets from the commit of the firmware repository.
+**/
+STATIC
+EFI_STATUS
+AddFirmware (
+  VOID
+  )
+{
+  SMBIOS_TABLE_TYPE0  Record;
+  RECORD_STRINGS      Strings;
+  CHAR8               Vendor[FixedPcdGetSize (PcdFirmwareVendor) / sizeof (CHAR16)];
+  CHAR8               Version[FixedPcdGetSize (PcdFirmwareVersionString) / sizeof (CHAR16)];
+  CHAR8               Date[FixedPcdGetSize (PcdFirmwareReleaseDateString) / sizeof (CHAR16)];
+
+  //
+  // The PCDs hold UCS-2 and the text is ASCII, which SMBIOS takes as it is.
+  //
+  UnicodeStrToAsciiStrS (FixedPcdGetPtr (PcdFirmwareVendor), Vendor, sizeof (Vendor));
+  UnicodeStrToAsciiStrS (FixedPcdGetPtr (PcdFirmwareVersionString), Version, sizeof (Version));
+  UnicodeStrToAsciiStrS (FixedPcdGetPtr (PcdFirmwareReleaseDateString), Date, sizeof (Date));
+
+  ZeroMem (&Record, sizeof (Record));
+  ZeroMem (&Strings, sizeof (Strings));
+  Record.Hdr.Type        = SMBIOS_TYPE_BIOS_INFORMATION;
+  Record.Hdr.Length      = sizeof (Record);
+  Record.Vendor          = AddString (&Strings, Vendor);
+  Record.BiosVersion     = AddString (&Strings, Version);
+  Record.BiosReleaseDate = AddString (&Strings, Date);
+
+  //
+  // BIOS Starting Address Segment stays 0: UEFI firmware has none. From 16 MiB on
+  // the size of the image goes in Extended Firmware ROM Size, in MiB rounded up.
+  //
+  STATIC_ASSERT (FixedPcdGet32 (PcdFdSize) >= SIZE_16MB, "Firmware ROM Size is written for an image of 16 MiB or more");
+  Record.BiosSize              = 0xFF;
+  Record.ExtendedBiosSize.Size = (FixedPcdGet32 (PcdFdSize) + SIZE_1MB - 1) / SIZE_1MB;
+  Record.ExtendedBiosSize.Unit = 0;
+
+  //
+  // Bits 3-0 of the characteristics are 0 and at least one of bits 31-4 is 1
+  // (DSP0134 appendix A 4.1.5): the boot device can be selected. Extension byte
+  // 1: ACPI. Extension byte 2: Enable Targeted Content Distribution, without which
+  // mssmbios.sys copies no strings of Type 0, 1 and 2 into the registry, and UEFI.
+  //
+  Record.BiosCharacteristics.SelectableBootIsSupported = 1;
+  Record.BIOSCharacteristicsExtensionBytes[0]          = BIT0;
+  Record.BIOSCharacteristicsExtensionBytes[1]          = BIT2 | BIT3;
+
+  //
+  // No major and minor release, and no embedded controller firmware updated in the field.
+  //
+  Record.SystemBiosMajorRelease                 = 0xFF;
+  Record.SystemBiosMinorRelease                 = 0xFF;
+  Record.EmbeddedControllerFirmwareMajorRelease = 0xFF;
+  Record.EmbeddedControllerFirmwareMinorRelease = 0xFF;
+
+  return AddRecord (&Record.Hdr, &Strings, NULL);
+}
+
+/**
+  The system (Type 1): maker, model, serial number, SKU and the UUID macOS
+  reports.
+**/
+STATIC
+EFI_STATUS
+AddSystem (
+  IN CONST APPLE_MACHINE_INFO  *Machine
+  )
+{
+  EFI_STATUS          Status;
+  SMBIOS_TABLE_TYPE1  Record;
+  RECORD_STRINGS      Strings;
+  CHAR8               *Sku;
+  UINTN               ModelNumberLength;
+
+  ZeroMem (&Record, sizeof (Record));
+  ZeroMem (&Strings, sizeof (Strings));
+
+  //
+  // Without one of the two values the UUID stays all zero: the system has none
+  // (DSP0134 7.2.1).
+  //
+  if ((Machine->UniqueChipId != 0) && (Machine->ChipId != 0)) {
+    Status = MachineUuid (Machine->UniqueChipId, Machine->ChipId, &Record.Uuid);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "SmbiosInfoDxe: cannot work out the UUID of the machine: %r\n", Status));
+      return Status;
+    }
+  }
+
+  //
+  // The SKU is "model-number" followed by "region-info": "MW2U3" and "CH/A" make
+  // "MW2U3CH/A". Without one of them there is none.
+  //
+  Sku = NULL;
+  if ((Machine->ModelNumber != NULL) && (Machine->RegionInfo != NULL)) {
+    ModelNumberLength = AsciiStrLen (Machine->ModelNumber);
+    Sku               = AllocatePool (ModelNumberLength + AsciiStrSize (Machine->RegionInfo));
+    if (Sku == NULL) {
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    CopyMem (Sku, Machine->ModelNumber, ModelNumberLength);
+    CopyMem (Sku + ModelNumberLength, Machine->RegionInfo, AsciiStrSize (Machine->RegionInfo));
+  }
+
+  Record.Hdr.Type     = SMBIOS_TYPE_SYSTEM_INFORMATION;
+  Record.Hdr.Length   = sizeof (Record);
+  Record.Manufacturer = AddString (&Strings, Machine->Manufacturer);
+  Record.ProductName  = AddString (&Strings, Machine->Model);
+  Record.SerialNumber = AddString (&Strings, Machine->SerialNumber);
+  Record.SKUNumber    = AddString (&Strings, Sku);
+  //
+  // The device tree holds no reason for the power-up.
+  //
+  Record.WakeUpType = SystemWakeupTypeUnknown;
+
+  Status = AddRecord (&Record.Hdr, &Strings, NULL);
+  if (Sku != NULL) {
+    FreePool (Sku);
+  }
+
   return Status;
 }
 
-/***********************************************************************
-        SMBIOS data update  TYPE0  BIOS Information
-************************************************************************/
-VOID BIOSInfoUpdateSmbiosType0(VOID)
+/**
+  The chassis (Type 3) and the baseboard in it (Type 2).
+**/
+STATIC
+EFI_STATUS
+AddChassisAndBoard (
+  IN CONST APPLE_MACHINE_INFO  *Machine
+  )
 {
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mBIOSInfoType0, mBIOSInfoType0Strings, NULL);
+  EFI_STATUS          Status;
+  SMBIOS_TABLE_TYPE3  Chassis;
+  SMBIOS_TABLE_TYPE2  Board;
+  RECORD_STRINGS      Strings;
+  EFI_SMBIOS_HANDLE   ChassisHandle;
+
+  ZeroMem (&Chassis, sizeof (Chassis));
+  ZeroMem (&Strings, sizeof (Strings));
+  Chassis.Hdr.Type = SMBIOS_TYPE_SYSTEM_ENCLOSURE;
+  //
+  // No contained elements: the byte after their count and record length is SKU
+  // Number, which is 0, no string, and the last field of SMBIOS 3.3.
+  //
+  Chassis.Hdr.Length   = OFFSET_OF (SMBIOS_TABLE_TYPE3, ContainedElements) + sizeof (SMBIOS_TABLE_STRING);
+  Chassis.Manufacturer = AddString (&Strings, Machine->Manufacturer);
+  //
+  // A lid sensor makes it a laptop. Without one the device tree says nothing about
+  // the case.
+  //
+  Chassis.Type             = Machine->HasLidSensor ? MiscChassisTypeLapTop : MiscChassisTypeUnknown;
+  Chassis.BootupState      = ChassisStateUnknown;
+  Chassis.PowerSupplyState = ChassisStateUnknown;
+  Chassis.ThermalState     = ChassisStateUnknown;
+  Chassis.SecurityStatus   = ChassisSecurityStatusUnknown;
+  Status                   = AddRecord (&Chassis.Hdr, &Strings, &ChassisHandle);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  ZeroMem (&Board, sizeof (Board));
+  ZeroMem (&Strings, sizeof (Strings));
+  Board.Hdr.Type = SMBIOS_TYPE_BASEBOARD_INFORMATION;
+  //
+  // No contained objects: the record ends before their handles.
+  //
+  Board.Hdr.Length              = OFFSET_OF (SMBIOS_TABLE_TYPE2, ContainedObjectHandles);
+  Board.Manufacturer            = AddString (&Strings, Machine->Manufacturer);
+  Board.ProductName             = AddString (&Strings, Machine->TargetType);
+  Board.SerialNumber            = AddString (&Strings, Machine->BoardSerialNumber);
+  Board.FeatureFlag.Motherboard = 1;
+  Board.ChassisHandle           = ChassisHandle;
+  Board.BoardType               = BaseBoardTypeMotherBoard;
+  return AddRecord (&Board.Hdr, &Strings, NULL);
 }
 
-/***********************************************************************
-        SMBIOS data update  TYPE1  System Information
-************************************************************************/
+/**
+  The processor (Type 4): one, holding every core of /cpus.
 
-VOID SysInfoUpdateSmbiosType1(VOID)
+  @param[in] Machine    What the device tree says about the machine.
+  @param[in] CoreCount  The number of cores in /cpus.
+**/
+STATIC
+EFI_STATUS
+AddProcessor (
+  IN CONST APPLE_MACHINE_INFO  *Machine,
+  IN UINTN                     CoreCount
+  )
 {
-  CHAR8  serialNo[13];
-  UINT64 serial;
+  SMBIOS_TABLE_TYPE4  Record;
+  RECORD_STRINGS      Strings;
+  UINT32              Midr;
 
-  // Update serial number from ADT blob
-  // TODO: add ADT commands
-  
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mSysInfoType1, mSysInfoType1Strings, NULL);
-}
-
-/***********************************************************************
-        SMBIOS data update  TYPE2  Board Information
-************************************************************************/
-VOID BoardInfoUpdateSmbiosType2(VOID)
-{
-  CHAR8  serialNo[13];
-  UINT32 serial;
-
-  // Update serial number from ADT
-  // TODO: add ADT commands
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mBoardInfoType2, mBoardInfoType2Strings,
-      NULL);
-}
-
-/***********************************************************************
-        SMBIOS data update  TYPE3  Enclosure Information
-************************************************************************/
-VOID EnclosureInfoUpdateSmbiosType3(VOID)
-{
-  CHAR8  serialNo[13];
-  UINT32 serial;
-
-  // Update serial number from ADT
-  // TODO: add ADT info
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mEnclosureInfoType3,
-      mEnclosureInfoType3Strings, NULL);
-}
-
-/***********************************************************************
-        SMBIOS data update  TYPE4  Processor Information
-************************************************************************/
-VOID ProcessorInfoUpdateSmbiosType4(IN UINTN MaxCpus)
-{
-  EFI_SMBIOS_HANDLE SmbiosHandle;
+  ZeroMem (&Record, sizeof (Record));
+  ZeroMem (&Strings, sizeof (Strings));
+  Record.Hdr.Type = SMBIOS_TYPE_PROCESSOR_INFORMATION;
+  //
+  // SMBIOS 3.3 ends with Thread Count 2.
+  //
+  Record.Hdr.Length            = OFFSET_OF (SMBIOS_TABLE_TYPE4, ThreadEnabled);
+  Record.Socket                = AddString (&Strings, "SoC");
+  Record.ProcessorType         = CentralProcessor;
+  Record.ProcessorManufacturer = AddString (&Strings, Machine->Manufacturer);
+  Record.ProcessorVersion      = AddString (&Strings, Machine->SocName);
 
   //
-  // SiliconNT: the number of cores the device tree lists. One thread per core.
+  // Without the Arm64 SoC ID characteristic the first DWORD of Processor ID is
+  // MIDR_EL1, here of the boot core, and the second 0 (DSP0134 7.5.3.3).
   //
-  mProcessorInfoType4.CoreCount        = (UINT8)MaxCpus;
-  mProcessorInfoType4.EnabledCoreCount = (UINT8)MaxCpus;
-  mProcessorInfoType4.ThreadCount      = (UINT8)MaxCpus;
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mCacheInfoType7_L1DC, mCacheInfoType7_L1DC_Strings,
-      &SmbiosHandle);
-  mProcessorInfoType4.L1CacheHandle = (UINT16)SmbiosHandle;
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mCacheInfoType7_L2C, mCacheInfoType7_L2C_Strings,
-      &SmbiosHandle);
-  mProcessorInfoType4.L2CacheHandle = (UINT16)SmbiosHandle;
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mCacheInfoType7_L3C, mCacheInfoType7_L3CStrings,
-      &SmbiosHandle);
-  mProcessorInfoType4.L3CacheHandle = (UINT16)SmbiosHandle;
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mProcessorInfoType4,
-      mProcessorInfoType4Strings, NULL);
-}
-
-/***********************************************************************
-        SMBIOS data update  TYPE7  Cache Information
-************************************************************************/
-VOID CacheInfoUpdateSmbiosType7(VOID)
-{
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mCacheInfoType7_L1IC, mCacheInfoType7_L1IC_Strings,
-      NULL);
-}
-
-/***********************************************************************
-        SMBIOS data update  TYPE16  Physical Memory Array Information
-************************************************************************/
-VOID PhyMemArrayInfoUpdateSmbiosType16(VOID)
-{
-  EFI_SMBIOS_HANDLE MemArraySmbiosHande;
-
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mPhyMemArrayInfoType16,
-      mPhyMemArrayInfoType16Strings, &MemArraySmbiosHande);
+  Midr = (UINT32)ArmReadMidr ();
+  CopyMem (&Record.ProcessorId, &Midr, sizeof (Midr));
 
   //
-  // Update the memory device information
+  // The family the way Mu's SmbiosGetProcessorFamily2() reads MIDR_EL1: an
+  // Architecture field of 8 or more is Armv8, lower values older ones.
   //
-  mMemDevInfoType17.MemoryArrayHandle = MemArraySmbiosHande;
+  Record.ProcessorFamily  = ProcessorFamilyIndicatorFamily2;
+  Record.ProcessorFamily2 = (((Midr >> 16) & 0xF) < 8) ? ProcessorFamilyARM : ProcessorFamilyARMv8;
+
+  //
+  // The highest step of the cores, from kHz to MHz; 0 when the device tree has
+  // none. The tree holds no current speed and no external clock: they stay 0.
+  //
+  Record.MaxSpeed = (UINT16)(Machine->CpuMaxKhz / 1000);
+
+  //
+  // Socket populated, processor enabled. Upgrade: none, the processor is part of
+  // the SoC. No Type 7: the caches are inside the processor (DSP0134 appendix A
+  // 4.5.1).
+  //
+  Record.Status           = 0x41;
+  Record.ProcessorUpgrade = ProcessorUpgradeNone;
+  Record.L1CacheHandle    = 0xFFFF;
+  Record.L2CacheHandle    = 0xFFFF;
+  Record.L3CacheHandle    = 0xFFFF;
+
+  //
+  // One thread a core.
+  //
+  Record.CoreCount         = (UINT8)CoreCount;
+  Record.EnabledCoreCount  = (UINT8)CoreCount;
+  Record.ThreadCount       = (UINT8)CoreCount;
+  Record.CoreCount2        = (UINT16)CoreCount;
+  Record.EnabledCoreCount2 = (UINT16)CoreCount;
+  Record.ThreadCount2      = (UINT16)CoreCount;
+
+  //
+  // 64-bit capable (AArch64), multi-core, execute protection (the execute-never
+  // bits of Armv8-A), enhanced virtualization (the cores have EL2, where the EL2
+  // layer runs) and power/performance control (the performance domains of the
+  // cores have several steps).
+  //
+  Record.ProcessorCharacteristics = BIT2 | BIT3 | BIT5 | BIT6 | BIT7;
+
+  return AddRecord (&Record.Hdr, &Strings, NULL);
 }
 
-/***********************************************************************
-        SMBIOS data update  TYPE17  Memory Device Information
-************************************************************************/
-VOID MemDevInfoUpdateSmbiosType17(VOID)
+/**
+  The memory: an array on the system board (Type 16) with one device (Type 17),
+  mapped at one range (Type 19). All three describe the whole DRAM, "dram-base"
+  and "dram-size" of /chosen, including what m1n1 and the EL2 layer take.
+
+  Macs have far less memory than the 2 TiB and 4 TiB from which Type 16 and Type 19
+  need their extended fields.
+**/
+STATIC
+EFI_STATUS
+AddMemory (
+  IN CONST APPLE_MACHINE_INFO  *Machine
+  )
 {
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mMemDevInfoType17, mMemDevInfoType17Strings,
-      NULL);
+  EFI_STATUS           Status;
+  SMBIOS_TABLE_TYPE16  Array;
+  SMBIOS_TABLE_TYPE17  Device;
+  SMBIOS_TABLE_TYPE19  Range;
+  RECORD_STRINGS       Strings;
+  EFI_SMBIOS_HANDLE    ArrayHandle;
+  UINT64               SizeInMb;
+
+  ZeroMem (&Array, sizeof (Array));
+  ZeroMem (&Strings, sizeof (Strings));
+  Array.Hdr.Type                     = SMBIOS_TYPE_PHYSICAL_MEMORY_ARRAY;
+  Array.Hdr.Length                   = sizeof (Array);
+  Array.Location                     = MemoryArrayLocationSystemBoard;
+  Array.Use                          = MemoryArrayUseSystemMemory;
+  Array.MemoryErrorCorrection        = MemoryErrorCorrectionUnknown;
+  Array.MaximumCapacity              = (UINT32)(Machine->DramSize / SIZE_1KB);
+  Array.MemoryErrorInformationHandle = 0xFFFE;
+  Array.NumberOfMemoryDevices        = 1;
+  Status                             = AddRecord (&Array.Hdr, &Strings, &ArrayHandle);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  ZeroMem (&Device, sizeof (Device));
+  Device.Hdr.Type = SMBIOS_TYPE_MEMORY_DEVICE;
+  //
+  // SMBIOS 3.3 ends with Extended Configured Memory Speed.
+  //
+  Device.Hdr.Length                   = OFFSET_OF (SMBIOS_TABLE_TYPE17, Pmic0ManufacturerID);
+  Device.MemoryArrayHandle            = ArrayHandle;
+  Device.MemoryErrorInformationHandle = 0xFFFE;
+  Device.TotalWidth                   = 0xFFFF;
+  Device.DataWidth                    = 0xFFFF;
+  //
+  // In MiB; from 32 GiB - 1 MiB on in Extended Size (DSP0134 7.18.5).
+  //
+  SizeInMb = Machine->DramSize / SIZE_1MB;
+  if (SizeInMb < 0x7FFF) {
+    Device.Size = (UINT16)SizeInMb;
+  } else {
+    Device.Size         = 0x7FFF;
+    Device.ExtendedSize = (UINT32)SizeInMb;
+  }
+
+  Device.FormFactor    = MemoryFormFactorUnknown;
+  Device.DeviceLocator = AddString (&Strings, "DRAM");
+  Device.MemoryType    = ((Machine->DramType != NULL) && (AsciiStrCmp (Machine->DramType, "LPDDR5") == 0))
+                         ? MemoryTypeLpddr5 : MemoryTypeUnknown;
+  Device.TypeDetail.Unknown = 1;
+  Device.Manufacturer       = AddString (&Strings, Machine->DramVendor);
+  //
+  // DRAM, all of it volatile: no non-volatile, cache or logical part.
+  //
+  Device.MemoryTechnology                                   = MemoryTechnologyDram;
+  Device.MemoryOperatingModeCapability.Bits.VolatileMemory = 1;
+  Device.VolatileSize                                       = Machine->DramSize;
+  Status                                                    = AddRecord (&Device.Hdr, &Strings, NULL);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  ZeroMem (&Range, sizeof (Range));
+  ZeroMem (&Strings, sizeof (Strings));
+  Range.Hdr.Type          = SMBIOS_TYPE_MEMORY_ARRAY_MAPPED_ADDRESS;
+  Range.Hdr.Length        = sizeof (Range);
+  Range.StartingAddress   = (UINT32)(Machine->DramBase / SIZE_1KB);
+  Range.EndingAddress     = (UINT32)((Machine->DramBase + Machine->DramSize) / SIZE_1KB - 1);
+  Range.MemoryArrayHandle = ArrayHandle;
+  Range.PartitionWidth    = 1;
+  return AddRecord (&Range.Hdr, &Strings, NULL);
 }
 
-/***********************************************************************
-        SMBIOS data update  TYPE19  Memory Array Map Information
-************************************************************************/
-VOID MemArrMapInfoUpdateSmbiosType19(VOID)
+/**
+  The boot status (Type 32): no error found.
+**/
+STATIC
+EFI_STATUS
+AddBootStatus (
+  VOID
+  )
 {
-  mMemArrMapInfoType19.StartingAddress =
-      PcdGet64(PcdSystemMemoryBase) / 1024;
-  mMemArrMapInfoType19.EndingAddress =
-      (PcdGet64(PcdSystemMemorySize) + PcdGet64(PcdSystemMemoryBase) -
-       1) /
-      1024;
+  SMBIOS_TABLE_TYPE32  Record;
+  RECORD_STRINGS       Strings;
 
-  LogSmbiosData(
-      (EFI_SMBIOS_TABLE_HEADER *)&mMemArrMapInfoType19,
-      mMemArrMapInfoType19Strings, NULL);
+  ZeroMem (&Record, sizeof (Record));
+  ZeroMem (&Strings, sizeof (Strings));
+  Record.Hdr.Type   = SMBIOS_TYPE_SYSTEM_BOOT_INFORMATION;
+  Record.Hdr.Length = sizeof (Record);
+  Record.BootStatus = BootInformationStatusNoError;
+  return AddRecord (&Record.Hdr, &Strings, NULL);
 }
 
-/***********************************************************************
-        Driver Entry
-************************************************************************/
 EFI_STATUS
 EFIAPI
-SmBiosTableDxeInitialize(
-    IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
+SmBiosTableDxeInitialize (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
 {
-  EFI_STATUS Status;
-  APPLE_CPU  Cpus[APPLE_MAX_CPUS];
-  UINTN      CpuCount;
+  EFI_STATUS          Status;
+  APPLE_BOOT_INFO     *Info;
+  APPLE_MACHINE_INFO  Machine;
+  APPLE_CPU           Cpus[APPLE_MAX_CPUS];
+  UINTN               CpuCount;
 
   //
-  // SiliconNT: the cores are read from the device tree, like everything else
-  // about the machine. The entry code has stopped already on a tree that does
-  // not list them (MemoryInitPeiLib), so a failure here is not expected.
+  // The dependency expression waits for the protocol.
   //
-  Status = AppleGetCpus(AppleGetBootInfo(), Cpus, &CpuCount);
-  if (EFI_ERROR(Status)) {
-    DEBUG((DEBUG_ERROR, "SmbiosInfoDxe: cannot read the cores from /cpus in the device tree: %r. No SMBIOS tables.\n", Status));
+  Status = gBS->LocateProtocol (&gEfiSmbiosProtocolGuid, NULL, (VOID **)&mSmbios);
+  ASSERT_EFI_ERROR (Status);
+
+  //
+  // The entry code has stopped already on a tree that does not list the cores
+  // (MemoryInitPeiLib), so a failure here is not expected.
+  //
+  Info   = AppleGetBootInfo ();
+  Status = AppleGetCpus (Info, Cpus, &CpuCount);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "SmbiosInfoDxe: cannot read the cores from /cpus in the device tree: %r. No SMBIOS tables.\n", Status));
     return EFI_DEVICE_ERROR;
   }
 
-  BIOSInfoUpdateSmbiosType0();
-  SysInfoUpdateSmbiosType1();
-  BoardInfoUpdateSmbiosType2();
-  EnclosureInfoUpdateSmbiosType3();
-  ProcessorInfoUpdateSmbiosType4(CpuCount);
-  CacheInfoUpdateSmbiosType7();
-  PhyMemArrayInfoUpdateSmbiosType16();
-  MemDevInfoUpdateSmbiosType17();
-  MemArrMapInfoUpdateSmbiosType19();
+  AppleGetMachineInfo (Info, &Machine);
 
-  return EFI_SUCCESS;
+  Status = AddFirmware ();
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = AddSystem (&Machine);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = AddChassisAndBoard (&Machine);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = AddProcessor (&Machine, CpuCount);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = AddMemory (&Machine);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  return AddBootStatus ();
 }

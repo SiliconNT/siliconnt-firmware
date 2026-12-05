@@ -2,8 +2,11 @@
  The M4 MacBook Pro (Apple T8132) as its device tree has it, reduced to what
  Library/AppleDTLib reads: the cores, "ranges" of /arm-io, the serial port, the
  power manager, the disk controller, MTP and SMC, the memory map of the
- coprocessors. Taken from the tree iBoot handed over in SiliconNT's run R46
- (SiliconNT docs/findings/0086, 0095); addresses in "reg" are addresses on the bus.
+ coprocessors, what the SMBIOS tables say about the machine. Taken from the tree
+ iBoot handed over in SiliconNT's run R46 (SiliconNT docs/findings/0086, 0095);
+ what the SMBIOS tables say from the tree macOS showed in run R108 (SiliconNT
+ docs/findings/0223), with made-up serial numbers and ECID, as the real ones name
+ the one machine. Addresses in "reg" are addresses on the bus.
 
  SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -77,7 +80,9 @@ CONST TEST_PROPERTY gTreeUart0[] = {
 //
 // The power manager: the first two of its 49 "reg" entries, the first six of the 16
 // entries of "ps-regs", two of the 393 entries of "devices": 147 (ANS: flags 0x20,
-// addr_offset 7, psreg_idx 5) and 325 (ANS-V, flags 0x10, virtual)
+// addr_offset 7, psreg_idx 5) and 325 (ANS-V, flags 0x10, virtual); the first four
+// of the 12 entries of "perf-domains", and the steps of the two domains of the
+// cores, ECPU (1) and PCPU (5)
 //
 CONST UINT8 gPmgrDevicesOfM4[2 * 48] = {
   0x20, 0x00, 0x00, 0x00, 0x86, 0x00, 0x00, 0x00, 0x41, 0x02, 0x07, 0x05, 0x00, 0x00, 0x00, 0x00,
@@ -88,6 +93,17 @@ CONST UINT8 gPmgrDevicesOfM4[2 * 48] = {
   'A', 'N', 'S', '-', 'V', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
+STATIC CONST UINT8 mPerfDomainsOfM4[4 * 28] = {
+  0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x01, 0x00, 0x00,
+  'S', 'O', 'C', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  'E', 'C', 'P', 'U', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x02, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x01, 0x00, 0x00,
+  'D', 'C', 'S', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x05, 0x01, 0x01, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  'P', 'C', 'P', 'U', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
 CONST TEST_PROPERTY gTreePmgr[] = {
   TEST_TEXT ("compatible", "pmgr1,t8132"),
   TEST_WORDS ("ps-regs",
@@ -95,6 +111,15 @@ CONST TEST_PROPERTY gTreePmgr[] = {
     0, 0x300, 0xFFFFC003, 0, 0x400, 0x7DFFFFFF, 0, 0x500, 0x1F7C0),
   TEST_WORDS ("reg", 0x80700000, 1, 0xCC000, 0, 0x88280000, 1, 0x80000, 0),
   { "devices", gPmgrDevicesOfM4, sizeof (gPmgrDevicesOfM4) },
+  TEST_WORDS ("voltage-states5-sram",
+    912000, 790, 1260000, 790, 1512000, 790, 1800000, 820, 2088000, 845,
+    2352000, 865, 2616000, 890, 2868000, 910, 3096000, 945, 3300000, 980,
+    3468000, 985, 3624000, 1000, 3756000, 1030, 3876000, 1050, 3936000, 1050,
+    3984000, 1050, 4044000, 1050, 4104000, 1050, 4416000, 1115, 4464000, 1115),
+  TEST_WORDS ("voltage-states1-sram",
+    900000, 790, 1080000, 790, 1476000, 795, 1860000, 840,
+    2172000, 885, 2496000, 930, 2808000, 1005, 2892000, 1005),
+  { "perf-domains", mPerfDomainsOfM4, sizeof (mPerfDomainsOfM4) },
 };
 
 STATIC CONST TEST_PROPERTY mReadAns[] = {
@@ -125,6 +150,10 @@ STATIC CONST TEST_PROPERTY mReadIopSmcNub[] = {
   TEST_WORDS ("region-size", 0x100000, 0),
 };
 
+STATIC CONST TEST_PROPERTY mReadSmcPmu[] = {
+  TEST_WORDS ("has_lid_open_sensor", 1),
+};
+
 STATIC CONST TEST_PROPERTY mReadDockchannelMtp[] = {
   TEST_WORDS ("interrupts", 0x445),
   TEST_WORDS ("reg",
@@ -153,19 +182,23 @@ STATIC CONST TEST_NODE mArmIoOfM4[] = {
   TEST_NODE_OF (0, "sart-ans", mReadSartAns),
   TEST_NODE_OF (0, "smc", mReadSmc),
   TEST_NODE_OF (1, "iop-smc-nub", mReadIopSmcNub),
+  TEST_NODE_OF (2, "smc-pmu", mReadSmcPmu),
   TEST_NODE_OF (0, "dockchannel-mtp", mReadDockchannelMtp),
   TEST_NODE_OF (0, "mtp", mReadMtp),
   TEST_NODE_OF (0, "dart-mtp", mReadDartMtp),
 };
 
 //
-// /chosen: where the DRAM is, and four of the 79 regions of the memory map of the
+// /chosen: the ECID, the DRAM, and four of the 79 regions of the memory map of the
 // coprocessors: one in DRAM that holds most of it (24), the SRAM of AOP (31), of MTP
 // (91) and of PMP (32)
 //
 STATIC CONST TEST_PROPERTY mChosenOfM4[] = {
-  TEST_WORDS ("dram-base", 0, 0x100),
+  TEST_WORDS ("unique-chip-id", 0x6789ABCD, 0x00012345),
   TEST_WORDS ("dram-size", 0, 4),
+  TEST_TEXT ("dram-type", "LPDDR5"),
+  TEST_WORDS ("dram-base", 0, 0x100),
+  TEST_PADDED_TEXT ("dram-vendor", "Micron", 16),
 };
 
 STATIC CONST TEST_PROPERTY mTreeCarveoutMemoryMap[] = {
@@ -179,6 +212,24 @@ STATIC CONST TEST_NODE mChosenNodesOfM4[] = {
   TEST_NODE_OF (0, "carveout-memory-map", mTreeCarveoutMemoryMap),
 };
 
+STATIC CONST TEST_PROPERTY mRootOfM4[] = {
+  TEST_PADDED_TEXT ("serial-number", "SERIAL0123", 32),
+  TEST_TEXT ("target-type", "J604"),
+  TEST_TEXT ("manufacturer", "Apple Inc."),
+  TEST_PADDED_TEXT ("region-info", "CH/A", 32),
+  TEST_TEXT ("model", "Mac16,1"),
+  TEST_PADDED_TEXT ("mlb-serial-number", "MLBSERIAL012345678", 32),
+  TEST_PADDED_TEXT ("model-number", "MW2U3", 32),
+};
+
+STATIC CONST TEST_PROPERTY mProductOfM4[] = {
+  TEST_TEXT ("product-soc-name", "Apple M4"),
+};
+
+STATIC CONST TEST_NODE mRootNodesOfM4[] = {
+  TEST_NODE_OF (0, "product", mProductOfM4),
+};
+
 //
 // The machine as m1n1 hands it to the firmware, with the table of interrupt numbers
 //
@@ -190,6 +241,8 @@ CONST TEST_MACHINE gM4 = {
   mArmIoOfM4, ARRAY_SIZE (mArmIoOfM4),
   mChosenOfM4, ARRAY_SIZE (mChosenOfM4),
   mChosenNodesOfM4, ARRAY_SIZE (mChosenNodesOfM4),
+  mRootOfM4, ARRAY_SIZE (mRootOfM4),
+  mRootNodesOfM4, ARRAY_SIZE (mRootNodesOfM4),
 };
 
 //
@@ -204,12 +257,16 @@ CONST TEST_MACHINE gM4OneCore = {
   mArmIoOfM4, ARRAY_SIZE (mArmIoOfM4),
   mChosenOfM4, ARRAY_SIZE (mChosenOfM4),
   mChosenNodesOfM4, ARRAY_SIZE (mChosenNodesOfM4),
+  mRootOfM4, ARRAY_SIZE (mRootOfM4),
+  mRootNodesOfM4, ARRAY_SIZE (mRootNodesOfM4),
 };
 
 //
 // A made-up machine with another shape: eight cores, two efficiency cores and two
 // clusters of three performance cores, started on core 2; its "ranges" are not in
-// the order of their addresses, one is empty, and the serial port is in the second
+// the order of their addresses, one is empty, and the serial port is in the second.
+// The power manager has a performance domain for each cluster, ECPU0, PCPU0 and
+// PCPU1, the fastest step in the last, and one of SOC that is faster still.
 //
 STATIC CONST TEST_CPU mCpusOfOther[] = {
   { 0, 0x000, "E", "waiting" }, { 1, 0x001, "E", "waiting" }, { 2, 0x100, "P", "running" }, { 3, 0x101, "P", "waiting" },
@@ -227,8 +284,24 @@ STATIC CONST TEST_PROPERTY mUart0OfOther[] = {
   TEST_WORDS ("reg", 0x39200000, 0, 0x4000, 0),
 };
 
+STATIC CONST UINT8 mPerfDomainsOfOther[4 * 28] = {
+  [0 * 28] = 0, [0 * 28 + 12] = 'S', 'O', 'C',
+  [1 * 28] = 1, [1 * 28 + 12] = 'E', 'C', 'P', 'U', '0',
+  [2 * 28] = 2, [2 * 28 + 12] = 'P', 'C', 'P', 'U', '0',
+  [3 * 28] = 3, [3 * 28 + 12] = 'P', 'C', 'P', 'U', '1',
+};
+
+STATIC CONST TEST_PROPERTY mPmgrOfOther[] = {
+  TEST_WORDS ("voltage-states0-sram", 600000, 700, 5000000, 900),
+  TEST_WORDS ("voltage-states1-sram", 1000000, 700, 2000000, 800),
+  TEST_WORDS ("voltage-states2-sram", 3000000, 900),
+  TEST_WORDS ("voltage-states3-sram", 1500000, 800, 3500000, 1000),
+  { "perf-domains", mPerfDomainsOfOther, sizeof (mPerfDomainsOfOther) },
+};
+
 STATIC CONST TEST_NODE mArmIoOfOther[] = {
   TEST_NODE_OF (0, "uart0", mUart0OfOther),
+  TEST_NODE_OF (0, "pmgr", mPmgrOfOther),
 };
 
 CONST TEST_MACHINE gOther = {

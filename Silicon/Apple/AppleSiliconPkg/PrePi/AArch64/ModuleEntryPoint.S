@@ -36,9 +36,10 @@ ASM_FUNC(_ModuleEntryPoint)
   mov   sp, x9
 
   //
-  // SiliconNT: the loop that clears the stack below uses SIMD registers, and
-  // nothing has enabled them. CPACR_EL1.FPEN is UNKNOWN after a reset (Arm
-  // DDI 0487 M.d, D24.2.35) and the EL2 layer does not write it for the guest.
+  // SiliconNT: later code uses SIMD registers (in the DXE phase, the AArch64
+  // SetMem of BaseMemoryLibOptDxe), and nothing else in the firmware enables
+  // them. CPACR_EL1.FPEN is UNKNOWN after a reset (Arm DDI 0487 M.d,
+  // D24.2.35) and the EL2 layer does not write it for the guest.
   // ArmEnableVFP is a leaf routine that changes x0-x2 only; all three were
   // saved above and are restored before DiscoverDramFromDt.
   //
@@ -116,30 +117,13 @@ _GetBaseUefiMemory:
   mov x22, x11
 
 _GetStackBase:
-  // Stack for the primary core = SecPhaseStack (base address in x12)
-  //TODO - make the PCD value work properly, for now hardcode this value.
-  MOV32 (x2, 0x20000)
+  // Stack for the primary core = PrimaryCoreStack (size in x2, base address in x12)
+  MOV32 (x2, FixedPcdGet32(PcdCPUCorePrimaryStackSize))
   sub   x12, x1, x2
-  //HACK for now - subtract both stack top and base by 0x40 to mitigate an ASSERT
-  //TODO - fix the root cause of the stack base being misaligned by 0x40 bytes
-  sub   x1, x1, #0x40
-  sub   x12, x12, #0x40
 
 _StackSetup:
   //x1, top of stack
   //x12, stack base
-
-  mov v4.d[0], xzr
-  mov v4.d[1], xzr
-  mov v5.2d, v4.2d 
-  mov v6.2d, v4.2d
-  mov v7.2d, v4.2d 
-  
-_ClearStack: 
-  /* Assumes StackBase is 128-bit aligned, StackSize is a multiple of 64B */
-  st4     {v4.2d, v5.2d, v6.2d, v7.2d}, [x12], #64  /* Fill every 64 bytes */
-  cmp     x12, x2                                   /* Compare Size */ 
-  b.lt     _ClearStack 
 
   //set stack pointer to addr in x1
   add sp, x1, xzr

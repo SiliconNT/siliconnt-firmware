@@ -4,7 +4,7 @@
 
   A machine:
 
-  /device-tree              #address-cells 2, #size-cells 2
+  /device-tree              #address-cells 2, #size-cells 2, RootProperties
     /chosen                 chip-id, ChosenProperties
       /memory-map           AICToGIC, with a table of interrupt numbers
       ...                   ChosenNodes
@@ -12,12 +12,13 @@
       /cpu<n> ...           cluster-type, cpu-id, state, device_type, reg
     /arm-io                 #address-cells 2, #size-cells 2, ranges
       ...                   ArmIoNodes
+    ...                     RootNodes
 
   A list of TEST_NODE is a list of trees: each node is followed by its children,
-  whose Depth is one more. Edits change properties of /chosen and of the nodes of
-  the lists, /chosen/memory-map among them: a property is left out (Value NULL),
-  or it has this value, added when the node has no such property. An edit of
-  "name" changes the value only.
+  whose Depth is one more. Edits change properties of /device-tree, of /chosen and
+  of the nodes of the lists, /chosen/memory-map among them: a property is left
+  out (Value NULL), or it has this value, added when the node has no such
+  property. An edit of "name" changes the value only.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -57,6 +58,7 @@ typedef struct {
 
 #define TEST_WORDS(Key, ...)                   { Key, (CONST UINT32[]){ __VA_ARGS__ }, sizeof ((CONST UINT32[]){ __VA_ARGS__ }) }
 #define TEST_TEXT(Key, Text)                   { Key, Text, sizeof (Text) }
+#define TEST_PADDED_TEXT(Key, Text, Size)      { Key, (CONST CHAR8[Size]){ Text }, Size }    // zeros up to Size bytes
 #define TEST_EMPTY(Key)                        { Key, "", 0 }
 #define TEST_NODE_OF(Depth, Name, Properties)  { Depth, Name, Properties, ARRAY_SIZE (Properties) }
 
@@ -78,6 +80,10 @@ typedef struct {
   UINTN                  ChosenPropertyCount;
   CONST TEST_NODE        *ChosenNodes;
   UINTN                  ChosenNodeCount;
+  CONST TEST_PROPERTY    *RootProperties;
+  UINTN                  RootPropertyCount;
+  CONST TEST_NODE        *RootNodes;
+  UINTN                  RootNodeCount;
   CONST TEST_EDIT        *Edits;
   UINTN                  EditCount;
 } TEST_MACHINE;
@@ -113,14 +119,15 @@ BuiltTree (
 // The M4 MacBook Pro (M4Tree.c): as m1n1 hands it to the firmware, with the table
 // of interrupt numbers; the same with core 6 alone; the serial port and the power
 // manager, with two of its "devices", 48 bytes each, the disk controller's at
-// M4_PMGR_ANS_DEVICE. And a made-up machine of another shape.
+// M4_PMGR_ANS_DEVICE, and its performance domains. And a made-up machine of
+// another shape.
 //
 #define M4_PMGR_ANS_DEVICE  0
 
 extern CONST TEST_MACHINE   gM4;
 extern CONST TEST_MACHINE   gM4OneCore;
 extern CONST TEST_PROPERTY  gTreeUart0[1];
-extern CONST TEST_PROPERTY  gTreePmgr[4];
+extern CONST TEST_PROPERTY  gTreePmgr[7];
 extern CONST UINT8          gPmgrDevicesOfM4[2 * 48];
 extern CONST TEST_MACHINE   gOther;
 

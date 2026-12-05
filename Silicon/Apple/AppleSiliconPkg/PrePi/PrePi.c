@@ -5,9 +5,6 @@
  * 
  * PEI is not necessary in this implementation, so build up HOBs and jump right to DXE.
  * 
- * TODO: Adapt code to dynamically change PcdSystemMemorySize to use the values from FDT instead of
- * hardcoding values.
- * 
  * SPDX-License-Identifier: BSD-2-Clause-Patent
  * 
  */

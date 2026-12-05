@@ -10,6 +10,7 @@
 ##
 import logging
 import os
+import subprocess
 
 from edk2toolext.environment.uefi_build import UefiBuilder
 from edk2toolext.invocables.edk2_platform_build import BuildSettingsManager
@@ -35,6 +36,13 @@ class CommonPlatform:
     )
 
 
+def _git(*args):
+    """Runs git in the firmware repository and returns what it prints."""
+    return subprocess.run(
+        ["git", "-C", CommonPlatform.WorkspaceRoot, *args],
+        check=True, capture_output=True, text=True).stdout.strip()
+
+
 class SettingsManager(UpdateSettingsManager, SetupSettingsManager):
     def GetPackagesSupported(self):
         return CommonPlatform.PackagesSupported
@@ -47,12 +55,16 @@ class SettingsManager(UpdateSettingsManager, SetupSettingsManager):
 
     def GetRequiredSubmodules(self):
         # The second argument is "recursive". The nested submodules of the Mu
-        # repositories (brotli, libfdt, test frameworks ...) are not needed.
+        # repositories (brotli, libfdt, test frameworks ...) are not needed,
+        # except libspdm of Common/TIANO: SecurityPkg.dec, which RngDxe uses,
+        # names its include directory. The third argument has edk2-pytool
+        # fetch the submodules Common/TIANO's own CI settings list, which are
+        # libspdm alone and not recursive.
         # siliconnt-drivers holds the disk controller core AnsBlockIoDxe is
         # built on.
         return [
             RequiredSubmodule("MU_BASECORE", False),
-            RequiredSubmodule("Common/TIANO", False),
+            RequiredSubmodule("Common/TIANO", False, ".pytool/CISettings.py"),
             RequiredSubmodule("Silicon/ARM/TIANO", False),
             RequiredSubmodule("Platform/SiliconNTPkg/Drivers/AnsBlockIoDxe/siliconnt-drivers", False),
         ]
@@ -109,6 +121,11 @@ class PlatformBuilder(UefiBuilder, BuildSettingsManager):
         self.env.SetValue("ACTIVE_PLATFORM", "SiliconNTPkg/SiliconNT.dsc", "Platform Hardcoded")
         self.env.SetValue("TARGET_ARCH", "AARCH64", "Platform Hardcoded")
         self.env.SetValue("TOOL_CHAIN_TAG", "CLANGPDB", "Only clang has been tried")
+        # The version and release date of the firmware in SMBIOS (SiliconNT.dsc)
+        commit = _git("rev-parse", "--short", "HEAD")
+        date = _git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y")
+        self.env.SetValue("BLD_*_FIRMWARE_COMMIT", commit, "The commit of the firmware repository")
+        self.env.SetValue("BLD_*_FIRMWARE_DATE", date, "The date of that commit")
         return 0
 
     def PlatformPreBuild(self):

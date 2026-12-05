@@ -111,6 +111,9 @@ FvNameGuid         = 3f1a6d52-8c0b-4e57-a3d4-71b29c5e0a86
   INF AppleSiliconPkg/Drivers/BootRamdiskHelperDxe/BootRamdiskHelperDxe.inf
   INF SiliconNTPkg/Drivers/AnsBlockIoDxe/AnsBlockIoDxe.inf
 
+  # EFI_RNG_PROTOCOL, which the shared crypto driver waits for
+  INF SecurityPkg/RandomNumberGenerator/RngDxe/RngDxe.inf
+
   # SHA-1 for SmbiosInfoDxe (Mu's shared crypto driver, the flavour the DSC picks)
   !include $(SHARED_CRYPTO_PATH)/Driver/Bin/CryptoDriver.DXE.inc.fdf
 

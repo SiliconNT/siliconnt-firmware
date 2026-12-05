@@ -12,9 +12,9 @@
 
 #include "HmacDrbg.h"
 
-#define SHA256_BLOCK   64   // bytes in a message block
-#define SHA256_DIGEST  32
-#define SHA256_LENGTH  56   // where the 64-bit message length starts in the last block
+#define SHA256_BLOCK          64  // bytes in a message block
+#define SHA256_DIGEST         32
+#define SHA256_LENGTH_OFFSET  56  // offset of the 64-bit message length in the last block
 
 //
 // K, FIPS 180-4 4.2.2
@@ -156,7 +156,7 @@ Sha256Final (
 
   Bits = Sha->Length * 8;
   Sha256Update (Sha, &One, 1);
-  while (Sha->Used != SHA256_LENGTH) {
+  while (Sha->Used != SHA256_LENGTH_OFFSET) {
     Sha256Update (Sha, &Zero, 1);
   }
 

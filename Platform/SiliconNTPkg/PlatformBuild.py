@@ -55,12 +55,16 @@ class SettingsManager(UpdateSettingsManager, SetupSettingsManager):
 
     def GetRequiredSubmodules(self):
         # The second argument is "recursive". The nested submodules of the Mu
-        # repositories (brotli, libfdt, test frameworks ...) are not needed.
+        # repositories (brotli, libfdt, test frameworks ...) are not needed,
+        # except libspdm of Common/TIANO: SecurityPkg.dec, which RngDxe uses,
+        # names its include directory. The third argument has edk2-pytool
+        # fetch the submodules Common/TIANO's own CI settings list, which are
+        # libspdm alone and not recursive.
         # siliconnt-drivers holds the disk controller core AnsBlockIoDxe is
         # built on.
         return [
             RequiredSubmodule("MU_BASECORE", False),
-            RequiredSubmodule("Common/TIANO", False),
+            RequiredSubmodule("Common/TIANO", False, ".pytool/CISettings.py"),
             RequiredSubmodule("Silicon/ARM/TIANO", False),
             RequiredSubmodule("Platform/SiliconNTPkg/Drivers/AnsBlockIoDxe/siliconnt-drivers", False),
         ]

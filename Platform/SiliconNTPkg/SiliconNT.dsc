@@ -69,6 +69,9 @@
   # commit (mm/dd/yyyy), for the firmware table of SMBIOS
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"0.1-$(FIRMWARE_COMMIT)"
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareReleaseDateString|L"$(FIRMWARE_DATE)"
+  # Only the 64-bit (SMBIOS 3.0) entry point: memory on these machines can start
+  # above 4 GiB, where the 32-bit one cannot live, and Windows reads the 64-bit one
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSmbiosEntryPointProvideMethod|0x2
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"Apple "
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x494645454c505041

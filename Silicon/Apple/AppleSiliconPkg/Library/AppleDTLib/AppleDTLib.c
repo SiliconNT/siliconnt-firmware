@@ -431,12 +431,14 @@ RETURN_STATUS AppleGetCoreMpidr(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CORE_M
 {
     struct memmap Entry;
     CONST UINT32  *Words;
+    RETURN_STATUS Status;
 
     ZeroMem(Table, sizeof(*Table));
 
-    if(RETURN_ERROR(ReadMemoryMapEntry(Info, "CoreMPIDR", &Entry)))
+    Status = ReadMemoryMapEntry(Info, "CoreMPIDR", &Entry);
+    if(RETURN_ERROR(Status))
     {
-        return RETURN_NOT_FOUND;
+        return Status;
     }
 
     Words          = (CONST UINT32 *)(UINTN)Entry.addr;
@@ -1588,15 +1590,19 @@ RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, 
     *Count = 0;
 
     Status = AppleGetCoreMpidr(Info, &Table);
-    if(Status == RETURN_NOT_FOUND)
+    switch(Status)
     {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: /chosen/memory-map has no CoreMPIDR entry: the loader handed over no MPIDRs\n"));
-        return Status;
-    }
-    if(RETURN_ERROR(Status))
-    {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: the table of MPIDRs at 0x%lx is of version %u, not %u\n", Table.Base, Table.Version, APPLE_CORE_MPIDR_VERSION));
-        return Status;
+        case RETURN_SUCCESS:
+            break;
+        case RETURN_NOT_FOUND:
+            DEBUG((DEBUG_ERROR, "AppleGetCpus: /chosen/memory-map has no CoreMPIDR entry: the loader handed over no MPIDRs\n"));
+            return Status;
+        case RETURN_INCOMPATIBLE_VERSION:
+            DEBUG((DEBUG_ERROR, "AppleGetCpus: the table of MPIDRs at 0x%lx is of version %u, not %u\n", Table.Base, Table.Version, APPLE_CORE_MPIDR_VERSION));
+            return Status;
+        default:
+            DEBUG((DEBUG_ERROR, "AppleGetCpus: the CoreMPIDR entry of /chosen/memory-map is not 16 bytes long: %r\n", Status));
+            return Status;
     }
 
     Node = dt_find(Info->DeviceTree, "/cpus");

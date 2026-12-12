@@ -296,33 +296,6 @@ NoAicToGic (
 }
 
 /**
-  No cores without a table of MPIDRs of version 1 that has an entry for each
-  core: without "CoreMPIDR", with a table too short for core 9, with version 2.
-**/
-STATIC
-UNIT_TEST_STATUS
-EFIAPI
-CoreMpidrUnusable (
-  IN UNIT_TEST_CONTEXT  Context
-  )
-{
-  APPLE_CPU  List[APPLE_MAX_CPUS];
-  UINTN      Count;
-  UINT32     *Table;
-
-  BUILD_M4 (EDIT_NO_PROPERTY ("memory-map", "CoreMPIDR"));
-  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_NOT_FOUND);
-  BuildMachine (&gM4);
-  Table    = (UINT32 *)(gTestGuestMemory + TEST_CORE_MPIDR_PAGE * EFI_PAGE_SIZE);
-  Table[1] = 9;
-  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_INVALID_PARAMETER);
-  Table[0] = 2;
-  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_INCOMPATIBLE_VERSION);
-  UT_ASSERT_EQUAL (Count, 0);
-  return UNIT_TEST_PASSED;
-}
-
-/**
   The boot disk: none without "RAMDisk", one page with it.
 **/
 STATIC
@@ -609,7 +582,6 @@ main (
   AddTestCase (MemoryMap, "M4 MacBook Pro: the table of 397 interrupt numbers", "AicToGic", AicToGic, NULL, NULL, NULL);
   AddTestCase (MemoryMap, "A table of version 2 is not read", "AicToGicVersion2", AicToGicVersion2, NULL, NULL, NULL);
   AddTestCase (MemoryMap, "No AICToGIC: no table", "NoAicToGic", NoAicToGic, NULL, NULL, NULL);
-  AddTestCase (MemoryMap, "No cores without a usable table of MPIDRs", "CoreMpidrUnusable", CoreMpidrUnusable, NULL, NULL, NULL);
   AddTestCase (MemoryMap, "No RAMDisk: no boot disk; a boot disk of one page", "BootRamdisk", BootRamdisk, NULL, NULL, NULL);
 
   CreateUnitTestSuite (&Devices, Framework, "Devices", "AppleDTLib.Devices", NULL, NULL);

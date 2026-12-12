@@ -184,9 +184,10 @@ typedef struct
 //
 // RETURN_NOT_FOUND also when /cpus has no core, or there is no table of MPIDRs.
 // RETURN_INCOMPATIBLE_VERSION when the table is not of APPLE_CORE_MPIDR_VERSION.
-// RETURN_INVALID_PARAMETER also when: a core has no "state", a number of
-// APPLE_MAX_CPUS or above, one another core has, or one the table has no entry
-// for; or when not exactly one core is running.
+// RETURN_INVALID_PARAMETER also when: the "CoreMPIDR" property is not 16 bytes
+// long; a core has no "state", a number of APPLE_MAX_CPUS or above, one another
+// core has, or one the table has no entry for; or when not exactly one core is
+// running.
 //
 RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, OUT UINTN *Count);
 
@@ -371,8 +372,9 @@ typedef struct
 // entry code keeps that memory as boot services data.
 //
 // RETURN_SUCCESS              *Table is the table.
-// RETURN_NOT_FOUND            There is no "CoreMPIDR" property of 16 bytes: a
-//                             loader of an older build. *Table is all 0.
+// RETURN_NOT_FOUND            There is no "CoreMPIDR" property: a loader of an
+//                             older build. *Table is all 0.
+// RETURN_INVALID_PARAMETER    The property is not 16 bytes long. *Table is all 0.
 // RETURN_INCOMPATIBLE_VERSION The version is not APPLE_CORE_MPIDR_VERSION.
 //                             *Table holds Base, Size and Version.
 //

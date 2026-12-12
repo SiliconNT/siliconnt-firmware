@@ -155,15 +155,18 @@ APPLE_BOOT_INFO* AppleGetBootInfo(VOID);
 typedef enum
 {
     AppleCpuEfficiency,     // "cluster-type" is "E"
-    AppleCpuPerformance     // "cluster-type" is "P"
+    AppleCpuM,              // "cluster-type" is "M": faster than E, slower than P (XNU xnu-12377.121.6, bsd/kern/kern_mib.c)
+    AppleCpuPerformance,    // "cluster-type" is "P"
+    AppleCpuUnknown         // any other "cluster-type", or none
 } APPLE_CPU_CLASS;
 
 typedef struct
 {
-    UINT32          Number;     // "cpu-id": the number m1n1 and the EL2 layer know the core by
-    UINT64          Mpidr;      // Aff2, Aff1 and Aff0 of the core's MPIDR_EL1
+    UINT32          Number;         // "cpu-id": the number m1n1 and the EL2 layer know the core by
+    UINT64          Mpidr;          // from the loader's table of MPIDRs (AppleGetCoreMpidr): bits 0-23 of the core's MPIDR_EL1
     APPLE_CPU_CLASS Class;
-    BOOLEAN         Boot;       // "state" is "running": the core the firmware runs on
+    UINT32          L2CacheSize;    // "l2-cache-size" in bytes, shared by the core's cluster; 0 when the tree does not give it
+    BOOLEAN         Boot;           // "state" is "running": the core the firmware runs on
 } APPLE_CPU;
 
 //
@@ -175,19 +178,15 @@ typedef struct
 //
 // The cores, in the order of the tree. Cpus has room for APPLE_MAX_CPUS.
 //
-// MPIDR_EL1 is not in the tree. It is put together from "reg", which holds the
-// core in bits 0-7 and the cluster in bits 8-10 (m1n1, src/smp.c, CPU_REG_CORE
-// and CPU_REG_CLUSTER), and from the class: Aff0 is the core, Aff1 the cluster,
-// Aff2 is 1 on a performance core and 0 on an efficiency core (XNU
-// xnu-12377.121.6, osfmk/arm64/proc_reg.h, "Multiprocessor Affinity Register").
-// Bits 11-14 of "reg" number the die on a chip made of several; where that
-// number shows in MPIDR_EL1 is not known here, so such a tree is refused.
+// MPIDR_EL1 is not in the tree. Each core's comes from the table the loader
+// hands over (AppleGetCoreMpidr), at the core's number. A class the firmware
+// does not know is no error: the core is listed as AppleCpuUnknown.
 //
-// RETURN_INVALID_PARAMETER also when: a core has no "reg", "cluster-type" or
-// "state", a class other than "E" and "P", a number of APPLE_MAX_CPUS or above
-// or one another core has, a "reg" above 0x7ff; or when not exactly one core
-// is running.
-// RETURN_NOT_FOUND also when /cpus has no core.
+// RETURN_NOT_FOUND also when /cpus has no core, or there is no table of MPIDRs.
+// RETURN_INCOMPATIBLE_VERSION when the table is not of APPLE_CORE_MPIDR_VERSION.
+// RETURN_INVALID_PARAMETER also when: a core has no "state", a number of
+// APPLE_MAX_CPUS or above, one another core has, or one the table has no entry
+// for; or when not exactly one core is running.
 //
 RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, OUT UINTN *Count);
 
@@ -337,6 +336,47 @@ RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_
 // table is not described to Windows.
 //
 RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 Aic, OUT UINT32 *Gic);
+
+//
+// SiliconNT: the MPIDR of each core. The device tree has none, and the firmware
+// runs on one core only. m1n1 starts all cores before the guest runs; each core
+// reads its own MPIDR_EL1 and m1n1 keeps bits 0-23, Aff2, Aff1 and Aff0 (Aff3 is
+// 0 on Apple's chips). After that the loader puts the values into guest memory
+// and names the table in the "CoreMPIDR" property of /chosen/memory-map: base
+// and size in bytes, two 64-bit values, like "AICToGIC".
+//
+// The table, version 1, little-endian:
+//
+//   offset 0  version, 32 bits: 1
+//   offset 4  count n, 32 bits
+//   offset 8  n MPIDRs of 32 bits, that of core 0 first: the k-th is that of
+//             the core whose "cpu-id" is k
+//
+// The size the property gives is that of the table, 8 + 4 * n bytes. The base is
+// the start of a page.
+//
+#define APPLE_CORE_MPIDR_VERSION    1
+
+typedef struct
+{
+    UINT64       Base;      // what the property says
+    UINT64       Size;
+    UINT32       Version;   // what the table says
+    UINT32       Count;
+    CONST UINT32 *Mpidr;    // the Count MPIDRs; NULL unless RETURN_SUCCESS
+} APPLE_CORE_MPIDR;
+
+//
+// Reads the table. Table->Mpidr points into the memory the loader filled; the
+// entry code keeps that memory as boot services data.
+//
+// RETURN_SUCCESS              *Table is the table.
+// RETURN_NOT_FOUND            There is no "CoreMPIDR" property of 16 bytes: a
+//                             loader of an older build. *Table is all 0.
+// RETURN_INCOMPATIBLE_VERSION The version is not APPLE_CORE_MPIDR_VERSION.
+//                             *Table holds Base, Size and Version.
+//
+RETURN_STATUS AppleGetCoreMpidr(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CORE_MPIDR *Table);
 
 //
 // SiliconNT: the internal disk controller (ANS), the node /arm-io/ans, and the

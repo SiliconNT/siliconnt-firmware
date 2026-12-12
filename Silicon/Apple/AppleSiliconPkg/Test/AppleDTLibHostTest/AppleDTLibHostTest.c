@@ -76,7 +76,7 @@ TreeIsValid (
 }
 
 /**
-  The cores of a machine: number, MPIDR, performance class, boot core.
+  The cores of a machine: number, MPIDR, class, L2 cache size, boot core.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -99,10 +99,11 @@ Cpus (
     Used += AsciiSPrint (
               Text + Used,
               sizeof (Text) - Used,
-              "%u %lx %c%a ",
+              "%u %lx %c %x%a ",
               List[Index].Number,
               List[Index].Mpidr,
-              (List[Index].Class == AppleCpuPerformance) ? 'P' : 'E',
+              "EMP?"[List[Index].Class],
+              List[Index].L2CacheSize,
               List[Index].Boot ? " boot" : ""
               );
   }
@@ -277,12 +278,12 @@ AicToGicVersion2 (
 }
 
 /**
-  No /chosen/memory-map: no table.
+  No "AICToGIC" in /chosen/memory-map: no table.
 **/
 STATIC
 UNIT_TEST_STATUS
 EFIAPI
-NoMemoryMap (
+NoAicToGic (
   IN UNIT_TEST_CONTEXT  Context
   )
 {
@@ -291,6 +292,33 @@ NoMemoryMap (
   BuildMachine (&gOther);
   UT_ASSERT_STATUS_EQUAL (AppleGetAicToGic (BuiltTree (), &Table), RETURN_NOT_FOUND);
   UT_ASSERT_EQUAL ((UINTN)Table.Aic, (UINTN)NULL);
+  return UNIT_TEST_PASSED;
+}
+
+/**
+  No cores without a table of MPIDRs of version 1 that has an entry for each
+  core: without "CoreMPIDR", with a table too short for core 9, with version 2.
+**/
+STATIC
+UNIT_TEST_STATUS
+EFIAPI
+CoreMpidrUnusable (
+  IN UNIT_TEST_CONTEXT  Context
+  )
+{
+  APPLE_CPU  List[APPLE_MAX_CPUS];
+  UINTN      Count;
+  UINT32     *Table;
+
+  BUILD_M4 (EDIT_NO_PROPERTY ("memory-map", "CoreMPIDR"));
+  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_NOT_FOUND);
+  BuildMachine (&gM4);
+  Table    = (UINT32 *)(gTestGuestMemory + TEST_CORE_MPIDR_PAGE * EFI_PAGE_SIZE);
+  Table[1] = 9;
+  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_INVALID_PARAMETER);
+  Table[0] = 2;
+  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_INCOMPATIBLE_VERSION);
+  UT_ASSERT_EQUAL (Count, 0);
   return UNIT_TEST_PASSED;
 }
 
@@ -490,11 +518,20 @@ Device (
 }
 
 STATIC CONST MACHINE_TEXT  mCpusOfM4Text = {
-  &gM4, "0 0 E 1 1 E 2 2 E 3 3 E 4 4 E 5 5 E 6 10100 P boot 7 10101 P 8 10102 P 9 10103 P "
+  &gM4,
+  "0 0 E 400000 1 1 E 400000 2 2 E 400000 3 3 E 400000 4 4 E 400000 5 5 E 400000 "
+  "6 10100 P 1000000 boot 7 10101 P 1000000 8 10102 P 1000000 9 10103 P 1000000 "
 };
-STATIC CONST MACHINE_TEXT  mCpusOfM4OneCoreText = { &gM4OneCore, "6 10100 P boot " };
+STATIC CONST MACHINE_TEXT  mCpusOfM4OneCoreText = { &gM4OneCore, "6 10100 P 1000000 boot " };
 STATIC CONST MACHINE_TEXT  mCpusOfOtherText     = {
-  &gOther, "0 0 E 1 1 E 2 10100 P boot 3 10101 P 4 10102 P 5 10200 P 6 10201 P 7 10202 P "
+  &gOther, "0 0 E 0 1 1 E 0 2 10100 P 0 boot 3 10101 P 0 4 10102 P 0 5 10200 P 0 6 10201 P 0 7 10202 P 0 "
+};
+STATIC CONST MACHINE_TEXT  mCpusOfM1UltraText = {
+  &gM1Ultra,
+  "0 0 E 400000 1 1 E 400000 2 10100 P C00000 boot 3 10101 P C00000 4 10102 P C00000 5 10103 P C00000 "
+  "6 10200 P C00000 7 10201 P C00000 8 10202 P C00000 9 10203 P C00000 "
+  "10 800 E 400000 11 801 E 400000 12 10900 P C00000 13 10901 P C00000 14 10902 P C00000 15 10903 P C00000 "
+  "16 10A00 P C00000 17 10A01 P C00000 18 10A02 P C00000 19 10A03 P C00000 "
 };
 
 //
@@ -561,6 +598,7 @@ main (
   AddTestCase (Machine, "M4 MacBook Pro: ten cores, boot core 6", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM4Text);
   AddTestCase (Machine, "M4 MacBook Pro with core 6 alone", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM4OneCoreText);
   AddTestCase (Machine, "Eight cores, two performance clusters, boot core 2", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfOtherText);
+  AddTestCase (Machine, "M1 Ultra: twenty cores on two dies", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM1UltraText);
   AddTestCase (Machine, "M4 MacBook Pro: serial port, device registers, chip", "M4Machine", M4Machine, NULL, NULL, NULL);
   AddTestCase (Machine, "Serial port in the second range; ranges in any order", "OtherMachine", OtherMachine, NULL, NULL, NULL);
   AddTestCase (Machine, "The name of uart0 cleared: no serial port", "UartNameCleared", UartNameCleared, NULL, NULL, NULL);
@@ -570,7 +608,8 @@ main (
   CreateUnitTestSuite (&MemoryMap, Framework, "The memory map", "AppleDTLib.MemoryMap", NULL, NULL);
   AddTestCase (MemoryMap, "M4 MacBook Pro: the table of 397 interrupt numbers", "AicToGic", AicToGic, NULL, NULL, NULL);
   AddTestCase (MemoryMap, "A table of version 2 is not read", "AicToGicVersion2", AicToGicVersion2, NULL, NULL, NULL);
-  AddTestCase (MemoryMap, "No /chosen/memory-map: no table", "NoMemoryMap", NoMemoryMap, NULL, NULL, NULL);
+  AddTestCase (MemoryMap, "No AICToGIC: no table", "NoAicToGic", NoAicToGic, NULL, NULL, NULL);
+  AddTestCase (MemoryMap, "No cores without a usable table of MPIDRs", "CoreMpidrUnusable", CoreMpidrUnusable, NULL, NULL, NULL);
   AddTestCase (MemoryMap, "No RAMDisk: no boot disk; a boot disk of one page", "BootRamdisk", BootRamdisk, NULL, NULL, NULL);
 
   CreateUnitTestSuite (&Devices, Framework, "Devices", "AppleDTLib.Devices", NULL, NULL);

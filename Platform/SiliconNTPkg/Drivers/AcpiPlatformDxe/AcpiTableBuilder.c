@@ -70,6 +70,16 @@ FillHeader (
 // MADT
 //
 
+//
+// The efficiency class of each known class of core: the lower, the less power
+// the core uses (ACPI 6.6, 5.2.12.14). Windows only compares them.
+//
+STATIC CONST UINT8  mEfficiencyClass[] = {
+  [AppleCpuEfficiency]  = 0,
+  [AppleCpuM]           = 1,
+  [AppleCpuPerformance] = 2,
+};
+
 UINTN
 MadtSize (
   IN UINTN  CpuCount
@@ -100,6 +110,7 @@ MadtBuild (
   UINTN                                                BootCores = 0;
   UINT32                                               BootNumber = 0;
   UINTN                                                RedistributorCount = 0;
+  BOOLEAN                                              AllClassesKnown    = TRUE;
   UINTN                                                Index;
   UINTN                                                Other;
   UINTN                                                Swap;
@@ -113,6 +124,10 @@ MadtBuild (
     if (Cpus[Index].Boot) {
       BootCores++;
       BootNumber = Cpus[Index].Number;
+    }
+
+    if (Cpus[Index].Class == AppleCpuUnknown) {
+      AllClassesKnown = FALSE;
     }
 
     if (Cpus[Index].Number + 1 > RedistributorCount) {
@@ -167,7 +182,7 @@ MadtBuild (
                                           0 /* GicHBase */,
                                           0 /* GsivId */,
                                           0 /* GicRBase */,
-                                          Cpu->Class == AppleCpuPerformance ? 1 : 0 /* Efficiency */,
+                                          AllClassesKnown ? mEfficiencyClass[Cpu->Class] : 0,
                                           0 /* SpeOvflIrq */
                                           );
 

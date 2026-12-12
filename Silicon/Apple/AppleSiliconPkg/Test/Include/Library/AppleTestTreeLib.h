@@ -1,15 +1,18 @@
 /** @file
   Apple device trees for the host-based unit tests that start from one: a builder
-  of trees in memory, and the M4 MacBook Pro and a few other machines to build.
+  of trees in memory, and the M4 MacBook Pro, the M1 Ultra and a few other
+  machines to build.
 
   A machine:
 
   /device-tree              #address-cells 2, #size-cells 2, RootProperties
     /chosen                 chip-id, ChosenProperties
-      /memory-map           AICToGIC, with a table of interrupt numbers
+      /memory-map           AICToGIC, with a table of interrupt numbers;
+                            CoreMPIDR, with a table of the cores' MPIDRs
       ...                   ChosenNodes
     /cpus                   #address-cells 1, #size-cells 0
-      /cpu<n> ...           cluster-type, cpu-id, state, device_type, reg
+      /cpu<n> ...           cluster-type, cpu-id, state, device_type, reg,
+                            l2-cache-size
     /arm-io                 #address-cells 2, #size-cells 2, ranges
       ...                   ArmIoNodes
     ...                     RootNodes
@@ -32,7 +35,9 @@
 typedef struct {
   UINT32         Number;          // "cpu-id"
   UINT32         Reg;
+  UINT32         Mpidr;           // in the table of MPIDRs, at Number
   CONST CHAR8    *Class;          // "cluster-type"
+  UINT32         L2CacheSize;     // "l2-cache-size"; 0: none
   CONST CHAR8    *State;
 } TEST_CPU;
 
@@ -72,7 +77,7 @@ typedef struct {
   UINTN                  CpuCount;
   CONST UINT64           (*Ranges)[3];  // address on the bus, address for the CPU, size
   UINTN                  RangeCount;
-  CONST UINT32           *AicToGic;     // the numbers of the table; NULL: no /chosen/memory-map
+  CONST UINT32           *AicToGic;     // the numbers of the table; NULL: no AICToGIC
   UINT32                 AicToGicCount;
   CONST TEST_NODE        *ArmIoNodes;
   UINTN                  ArmIoNodeCount;
@@ -89,10 +94,12 @@ typedef struct {
 } TEST_MACHINE;
 
 ///
-/// Guest memory: one page, which holds the table of interrupt numbers, as the
-/// loader puts it there
+/// Guest memory: two pages, the table of interrupt numbers, then the table of the
+/// cores' MPIDRs, as the loader puts them there. The table of MPIDRs has an entry
+/// for each number up to the highest of the cores, 0 for a number no core has.
 ///
-extern UINT8  gTestGuestMemory[EFI_PAGE_SIZE];
+#define TEST_CORE_MPIDR_PAGE  1
+extern UINT8  gTestGuestMemory[2 * EFI_PAGE_SIZE];
 
 /**
   Build the tree of Machine, in place of the tree built before.
@@ -120,7 +127,7 @@ BuiltTree (
 // of interrupt numbers; the same with core 6 alone; the serial port and the power
 // manager, with two of its "devices", 48 bytes each, the disk controller's at
 // M4_PMGR_ANS_DEVICE, and its performance domains. And a made-up machine of
-// another shape.
+// another shape. The cores of the M1 Ultra, two dies (UltraTree.c).
 //
 #define M4_PMGR_ANS_DEVICE  0
 
@@ -130,5 +137,6 @@ extern CONST TEST_PROPERTY  gTreeUart0[1];
 extern CONST TEST_PROPERTY  gTreePmgr[7];
 extern CONST UINT8          gPmgrDevicesOfM4[2 * 48];
 extern CONST TEST_MACHINE   gOther;
+extern CONST TEST_MACHINE   gM1Ultra;
 
 #endif // APPLE_TEST_TREE_LIB_H_

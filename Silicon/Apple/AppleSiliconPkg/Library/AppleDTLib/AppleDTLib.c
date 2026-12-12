@@ -426,6 +426,33 @@ RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_
     return RETURN_SUCCESS;
 }
 
+// SiliconNT: the table of the cores' MPIDRs the loader made at this boot; see AppleDTLib.h
+RETURN_STATUS AppleGetCoreMpidr(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CORE_MPIDR *Table)
+{
+    struct memmap Entry;
+    CONST UINT32  *Words;
+
+    ZeroMem(Table, sizeof(*Table));
+
+    if(RETURN_ERROR(ReadMemoryMapEntry(Info, "CoreMPIDR", &Entry)))
+    {
+        return RETURN_NOT_FOUND;
+    }
+
+    Words          = (CONST UINT32 *)(UINTN)Entry.addr;
+    Table->Base    = Entry.addr;
+    Table->Size    = Entry.size;
+    Table->Version = Words[0];
+    if(Table->Version != APPLE_CORE_MPIDR_VERSION)
+    {
+        return RETURN_INCOMPATIBLE_VERSION;
+    }
+
+    Table->Count = Words[1];
+    Table->Mpidr = &Words[2];
+    return RETURN_SUCCESS;
+}
+
 // SiliconNT: binary search, the numbers being strictly ascending; see AppleDTLib.h
 RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 Aic, OUT UINT32 *Gic)
 {
@@ -1460,17 +1487,34 @@ VOID AppleGetMachineInfo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_MACHINE_INFO 
 
 typedef struct
 {
-    APPLE_CPU     *Cpus;
-    UINTN         Count;
-    RETURN_STATUS Status;
+    CONST APPLE_CORE_MPIDR *Table;
+    APPLE_CPU              *Cpus;
+    UINTN                  Count;
+    RETURN_STATUS          Status;
 } CPU_WALK;
+
+STATIC APPLE_CPU_CLASS CpuClass(IN dt_node_t *Node)
+{
+    if(PropertyIs(Node, "cluster-type", "E"))
+    {
+        return AppleCpuEfficiency;
+    }
+    if(PropertyIs(Node, "cluster-type", "M"))
+    {
+        return AppleCpuM;
+    }
+    if(PropertyIs(Node, "cluster-type", "P"))
+    {
+        return AppleCpuPerformance;
+    }
+    return AppleCpuUnknown;
+}
 
 // Called for /cpus (depth 0), its children (1) and whatever is below them
 static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
 {
     CPU_WALK  *Walk = a;
     APPLE_CPU Cpu;
-    UINT32    Reg;
     UINTN     Index;
 
     if(Depth != 1)
@@ -1504,22 +1548,9 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
             return 1;
         }
     }
-    if(PropertyIs(Node, "cluster-type", "E"))
+    if(Cpu.Number >= Walk->Table->Count)
     {
-        Cpu.Class = AppleCpuEfficiency;
-    }
-    else if(PropertyIs(Node, "cluster-type", "P"))
-    {
-        Cpu.Class = AppleCpuPerformance;
-    }
-    else
-    {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: \"cluster-type\" is neither \"E\" nor \"P\"\n", Cpu.Number));
-        return 1;
-    }
-    if(RETURN_ERROR(ReadU32(Node, "reg", &Reg)) || Reg > 0x7ff)
-    {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: no \"reg\" of 4 bytes, or one with a die number\n", Cpu.Number));
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: the table of MPIDRs has %u entries\n", Cpu.Number, Walk->Table->Count));
         return 1;
     }
     if(dt_prop(Node, "state", NULL) == NULL)
@@ -1527,8 +1558,18 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
         DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: no \"state\"\n", Cpu.Number));
         return 1;
     }
-    Cpu.Mpidr = (Cpu.Class == AppleCpuPerformance ? BIT16 : 0) | Reg;
-    Cpu.Boot  = PropertyIs(Node, "state", "running");
+    Cpu.Mpidr = Walk->Table->Mpidr[Cpu.Number];
+    Cpu.Class = CpuClass(Node);
+    if(Cpu.Class == AppleCpuUnknown)
+    {
+        DEBUG((DEBUG_WARN, "AppleGetCpus: core %u: \"cluster-type\" is not \"E\", \"M\" or \"P\"\n", Cpu.Number));
+    }
+    // Missing, or not 4 bytes long: the size is not given
+    if(RETURN_ERROR(ReadU32(Node, "l2-cache-size", &Cpu.L2CacheSize)))
+    {
+        Cpu.L2CacheSize = 0;
+    }
+    Cpu.Boot = PropertyIs(Node, "state", "running");
 
     Walk->Cpus[Walk->Count++] = Cpu;
     Walk->Status              = RETURN_SUCCESS;
@@ -1537,12 +1578,26 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
 
 RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, OUT UINTN *Count)
 {
-    CPU_WALK  Walk = { Cpus, 0, RETURN_SUCCESS };
-    dt_node_t *Node;
-    UINTN     Index;
-    UINTN     Running = 0;
+    APPLE_CORE_MPIDR Table;
+    CPU_WALK         Walk = { &Table, Cpus, 0, RETURN_SUCCESS };
+    dt_node_t        *Node;
+    UINTN            Index;
+    UINTN            Running = 0;
+    RETURN_STATUS    Status;
 
     *Count = 0;
+
+    Status = AppleGetCoreMpidr(Info, &Table);
+    if(Status == RETURN_NOT_FOUND)
+    {
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: /chosen/memory-map has no CoreMPIDR entry: the loader handed over no MPIDRs\n"));
+        return Status;
+    }
+    if(RETURN_ERROR(Status))
+    {
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: the table of MPIDRs at 0x%lx is of version %u, not %u\n", Table.Base, Table.Version, APPLE_CORE_MPIDR_VERSION));
+        return Status;
+    }
 
     Node = dt_find(Info->DeviceTree, "/cpus");
     if(Node == NULL)

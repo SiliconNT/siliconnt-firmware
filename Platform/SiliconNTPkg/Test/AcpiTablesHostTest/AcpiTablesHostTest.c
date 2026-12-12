@@ -5,7 +5,8 @@
 
   For the tree of the M4 MacBook Pro the MADT, the DBG2 and the DSDT of the cores
   must be the tables the firmware had as static tables before (commit 816ea14),
-  byte for byte. The DSDTs of the small cases must be what the ASL compiler made
+  byte for byte, but for the efficiency class of the performance cores in the
+  MADT (ExpectedAml.h). The DSDTs of the small cases must be what the ASL compiler made
   of their ASL (ExpectedAml.h). The nodes of the disk controller, MTP and SMC
   must hold the resources of the node the M4 MacBook Pro must get, written from
   the tree of run R46 by other means than the firmware's code (SiliconNT
@@ -140,7 +141,7 @@ BuildM4Dsdt (
 
 /**
   The tables of the M4 MacBook Pro are the static ones of 816ea14: the MADT, all
-  884 bytes; the DBG2, all 84 bytes; the DSDT of the cores, all 331 bytes but the
+  884 bytes, with efficiency class 2 for the performance cores; the DBG2, all 84 bytes; the DSDT of the cores, all 331 bytes but the
   checksum (byte 9) and the creator (bytes 28-35), which the ASL compiler that
   made it filled in.
 **/
@@ -228,6 +229,37 @@ MadtOfCores (
   UT_ASSERT_EQUAL (Gicr->DiscoveryRangeBaseAddress, REDISTRIBUTORS_BASE);
   UT_ASSERT_EQUAL (Gicr->DiscoveryRangeLength, 0x20000 * Case->Redistributors);
   UT_ASSERT_EQUAL (((EFI_ACPI_DESCRIPTION_HEADER *)mTable)->Length, MadtSize (Count));
+  return UNIT_TEST_PASSED;
+}
+
+/**
+  One core of a class the firmware does not know: every core gets efficiency
+  class 0.
+**/
+STATIC
+UNIT_TEST_STATUS
+EFIAPI
+MadtUnknownClass (
+  IN UNIT_TEST_CONTEXT  Context
+  )
+{
+  APPLE_CPU                   Cpus[APPLE_MAX_CPUS];
+  UINTN                       Count;
+  UINT64                      UartBase;
+  UINT32                      ChipId;
+  EFI_ACPI_6_4_GIC_STRUCTURE  *Gicc;
+  UINTN                       Index;
+  UNIT_TEST_STATUS            Status;
+
+  Status = ReadMachine (&gM4, Cpus, &Count, &UartBase, &ChipId);
+  UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
+  Cpus[0].Class = AppleCpuUnknown;
+  UT_ASSERT_STATUS_EQUAL (MadtBuild (ChipId, CREATOR_REVISION, Cpus, Count, DISTRIBUTOR_BASE, REDISTRIBUTORS_BASE, mTable), RETURN_SUCCESS);
+  Gicc = (VOID *)(mTable + sizeof (EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER));
+  for (Index = 0; Index < Count; Index++) {
+    UT_ASSERT_EQUAL (Gicc[Index].ProcessorPowerEfficiencyClass, 0);
+  }
+
   return UNIT_TEST_PASSED;
 }
 
@@ -659,9 +691,16 @@ UartNameCleared (
   return UNIT_TEST_PASSED;
 }
 
-STATIC CONST MADT_CASE  mMadtOfM4OneCore = { &gM4OneCore, "6 10100 1, ", 7 };
+STATIC CONST MADT_CASE  mMadtOfM4OneCore = { &gM4OneCore, "6 10100 2, ", 7 };
 STATIC CONST MADT_CASE  mMadtOfOther     = {
-  &gOther, "2 10100 1, 3 10101 1, 4 10102 1, 5 10200 1, 6 10201 1, 7 10202 1, 0 0 0, 1 1 0, ", 8
+  &gOther, "2 10100 2, 3 10101 2, 4 10102 2, 5 10200 2, 6 10201 2, 7 10202 2, 0 0 0, 1 1 0, ", 8
+};
+STATIC CONST MADT_CASE  mMadtOfM1Ultra = {
+  &gM1Ultra,
+  "2 10100 2, 3 10101 2, 4 10102 2, 5 10103 2, 6 10200 2, 7 10201 2, 8 10202 2, 9 10203 2, "
+  "10 800 0, 11 801 0, 12 10900 2, 13 10901 2, 14 10902 2, 15 10903 2, 16 10A00 2, 17 10A01 2, 18 10A02 2, 19 10A03 2, "
+  "0 0 0, 1 1 0, ",
+  20
 };
 
 STATIC CONST PKG_LENGTH_CASE  mPkgLengths[] = {
@@ -700,6 +739,8 @@ main (
   AddTestCase (Madt, "M4 MacBook Pro: MADT, DBG2 and the DSDT of the cores are the static ones of 816ea14", "StaticTables", StaticTables, NULL, NULL, NULL);
   AddTestCase (Madt, "M4 MacBook Pro on one core: core 6, Redistributors for 0 to 6", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM4OneCore);
   AddTestCase (Madt, "Eight cores started on core 2: the boot core first, the numbers below it last", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfOther);
+  AddTestCase (Madt, "M1 Ultra: twenty cores on two dies", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM1Ultra);
+  AddTestCase (Madt, "A core of an unknown class: efficiency class 0 for all", "MadtUnknownClass", MadtUnknownClass, NULL, NULL, NULL);
 
   CreateUnitTestSuite (&Aml, Framework, "AML", "AcpiTables.Aml", NULL, NULL);
   for (Index = 0; Index < ARRAY_SIZE (mPkgLengths); Index++) {

@@ -12,7 +12,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/PrintLib.h>
 
-UINT8  gTestGuestMemory[EFI_PAGE_SIZE] __attribute__ ((aligned (EFI_PAGE_SIZE)));
+UINT8  gTestGuestMemory[2 * EFI_PAGE_SIZE] __attribute__ ((aligned (EFI_PAGE_SIZE)));
 
 STATIC UINT8             mTree[131072];
 STATIC UINTN             mUsed;
@@ -216,22 +216,38 @@ BuildMachine (
   )
 {
   UINT32           *Table;
-  UINT64           Entry[2];
-  TEST_PROPERTY    MemoryMap[1];
+  UINT32           *Mpidrs;
+  UINT64           AicEntry[2];
+  UINT64           MpidrEntry[2];
+  TEST_PROPERTY    MemoryMap[2];
+  UINT32           MemoryMapCount;
   TEST_NODE        MemoryMapNode[1];
   CHAR8            CpuName[16];
   UINTN            Index;
 
-  Table    = (UINT32 *)gTestGuestMemory;
-  Entry[0] = (UINT64)(UINTN)gTestGuestMemory;
-  Entry[1] = 8 + 4 * (UINT64)Machine->AicToGicCount;
-  MemoryMap[0]     = (TEST_PROPERTY){ "AICToGIC", Entry, sizeof (Entry) };
-  MemoryMapNode[0] = (TEST_NODE)TEST_NODE_OF (0, "memory-map", MemoryMap);
+  ZeroMem (gTestGuestMemory, sizeof (gTestGuestMemory));
+  MemoryMapCount = 0;
   if (Machine->AicToGic != NULL) {
-    Table[0] = APPLE_AIC_TO_GIC_VERSION;
-    Table[1] = Machine->AicToGicCount;
+    Table       = (UINT32 *)gTestGuestMemory;
+    Table[0]    = APPLE_AIC_TO_GIC_VERSION;
+    Table[1]    = Machine->AicToGicCount;
     CopyMem (&Table[2], Machine->AicToGic, Machine->AicToGicCount * sizeof (UINT32));
+    AicEntry[0] = (UINT64)(UINTN)Table;
+    AicEntry[1] = 8 + 4 * (UINT64)Table[1];
+    MemoryMap[MemoryMapCount++] = (TEST_PROPERTY){ "AICToGIC", AicEntry, sizeof (AicEntry) };
   }
+
+  Mpidrs    = (UINT32 *)(gTestGuestMemory + TEST_CORE_MPIDR_PAGE * EFI_PAGE_SIZE);
+  Mpidrs[0] = APPLE_CORE_MPIDR_VERSION;
+  for (Index = 0; Index < Machine->CpuCount; Index++) {
+    Mpidrs[2 + Machine->Cpus[Index].Number] = Machine->Cpus[Index].Mpidr;
+    Mpidrs[1]                               = MAX (Mpidrs[1], Machine->Cpus[Index].Number + 1);
+  }
+
+  MpidrEntry[0]               = (UINT64)(UINTN)Mpidrs;
+  MpidrEntry[1]               = 8 + 4 * (UINT64)Mpidrs[1];
+  MemoryMap[MemoryMapCount++] = (TEST_PROPERTY){ "CoreMPIDR", MpidrEntry, sizeof (MpidrEntry) };
+  MemoryMapNode[0]            = (TEST_NODE){ 0, "memory-map", MemoryMap, MemoryMapCount };
 
   mUsed = 0;
   Node (
@@ -245,15 +261,12 @@ BuildMachine (
 
   Node (
     2 + EditedProperties (Machine, "chosen", Machine->ChosenProperties, Machine->ChosenPropertyCount, FALSE),
-    ((Machine->AicToGic != NULL) ? 1 : 0) + NodeCount (Machine->ChosenNodes, 0, Machine->ChosenNodeCount)
+    1 + NodeCount (Machine->ChosenNodes, 0, Machine->ChosenNodeCount)
     );
   Text ("name", "chosen");
   Number ("chip-id", Machine->ChipId);
   EditedProperties (Machine, "chosen", Machine->ChosenProperties, Machine->ChosenPropertyCount, TRUE);
-  if (Machine->AicToGic != NULL) {
-    BuildNodes (Machine, MemoryMapNode, 0, 1);
-  }
-
+  BuildNodes (Machine, MemoryMapNode, 0, 1);
   BuildNodes (Machine, Machine->ChosenNodes, 0, Machine->ChosenNodeCount);
 
   Node (3, (UINT32)Machine->CpuCount);
@@ -261,7 +274,7 @@ BuildMachine (
   Number ("#size-cells", 0);
   Text ("name", "cpus");
   for (Index = 0; Index < Machine->CpuCount; Index++) {
-    Node (6, 0);
+    Node ((Machine->Cpus[Index].L2CacheSize != 0) ? 7 : 6, 0);
     Text ("cluster-type", Machine->Cpus[Index].Class);
     Number ("cpu-id", Machine->Cpus[Index].Number);
     AsciiSPrint (CpuName, sizeof (CpuName), "cpu%u", Machine->Cpus[Index].Number);
@@ -269,6 +282,9 @@ BuildMachine (
     Text ("state", Machine->Cpus[Index].State);
     Text ("device_type", "cpu");
     Number ("reg", Machine->Cpus[Index].Reg);
+    if (Machine->Cpus[Index].L2CacheSize != 0) {
+      Number ("l2-cache-size", Machine->Cpus[Index].L2CacheSize);
+    }
   }
 
   Node (4, NodeCount (Machine->ArmIoNodes, 0, Machine->ArmIoNodeCount));

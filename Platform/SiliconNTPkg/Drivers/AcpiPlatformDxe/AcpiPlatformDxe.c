@@ -4,7 +4,8 @@
 
   GTDT and FADT are the same on every machine (Gtdt.c, Fadt.c). MADT, DBG2 and
   DSDT describe the cores and the serial port of the machine the firmware runs
-  on, which it reads from the Apple device tree, and are built here at boot
+  on, which it reads from the Apple device tree and, for the MPIDRs, from the
+  table the loader hands over (AppleGetCoreMpidr()); they are built here at boot
   (AcpiTableBuilder.c). The OEM revision of every table is the number of the
   chip, also from the device tree.
 
@@ -33,7 +34,6 @@
 
 #include <Protocol/AcpiTable.h>
 
-#include <Library/ArmLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -47,8 +47,13 @@
 #include "CoprocessorNode.h"
 #include "StaticTables.h"
 
-// Aff3, Aff2, Aff1 and Aff0 of MPIDR_EL1, which is what the MADT holds of it
-#define MPIDR_AFFINITY_MASK  0xFF00FFFFFFULL
+// The classes of cores, for the log
+STATIC CONST CHAR8  *mClassNames[] = {
+  [AppleCpuEfficiency]  = "E",
+  [AppleCpuM]           = "M",
+  [AppleCpuPerformance] = "P",
+  [AppleCpuUnknown]     = "unknown",
+};
 
 // MADT, GTDT, FADT, DBG2 and DSDT; DBG2 only with a serial port
 #define MAX_TABLE_COUNT  5
@@ -317,7 +322,6 @@ AcpiPlatformEntryPoint (
   UINTN                    TableCount;
   UINTN                    Index;
   UINTN                    TableKey;
-  UINT64                   BootMpidr;
   CONST DSDT_DEVICE        *Devices[MAX_DEVICE_COUNT];
   UINTN                    DeviceCount;
   APPLE_MMIO_RANGE         MtpBuffers;
@@ -339,32 +343,16 @@ AcpiPlatformEntryPoint (
     return EFI_DEVICE_ERROR;
   }
 
-  //
-  // MPIDR_EL1 of a core is not in the device tree; AppleGetCpus() puts it
-  // together from what is. The one core that can be asked is the one this code
-  // runs on. If the two disagree, the rule is wrong for this machine and so is
-  // every MPIDR of the MADT: Windows would not find its cores.
-  //
-  BootMpidr = ArmReadMpidr () & MPIDR_AFFINITY_MASK;
   for (Index = 0; Index < CpuCount; Index++) {
     DEBUG ((
       DEBUG_INFO,
-      "AcpiPlatformDxe: core %u, MPIDR 0x%lx, %a core%a\n",
+      "AcpiPlatformDxe: core %u, MPIDR 0x%lx, class %a, L2 cache 0x%x bytes%a\n",
       Cpus[Index].Number,
       Cpus[Index].Mpidr,
-      Cpus[Index].Class == AppleCpuPerformance ? "performance" : "efficiency",
+      mClassNames[Cpus[Index].Class],
+      Cpus[Index].L2CacheSize,
       Cpus[Index].Boot ? ", boot core" : ""
       ));
-    if (Cpus[Index].Boot && (Cpus[Index].Mpidr != BootMpidr)) {
-      DEBUG ((
-        DEBUG_ERROR,
-        "AcpiPlatformDxe: the device tree gives MPIDR 0x%lx for the boot core %u, the core itself says 0x%lx. No ACPI tables.\n",
-        Cpus[Index].Mpidr,
-        Cpus[Index].Number,
-        BootMpidr
-        ));
-      return EFI_DEVICE_ERROR;
-    }
   }
 
   WithDbg2 = Dbg2Wanted (BootInfo->UartBase);

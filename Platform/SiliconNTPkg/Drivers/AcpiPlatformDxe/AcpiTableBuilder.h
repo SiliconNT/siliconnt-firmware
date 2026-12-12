@@ -29,6 +29,11 @@
   and wrapping around: ACPI wants the boot core first. The ACPI processor UID of a
   core is its number.
 
+  The efficiency class is 0 for E cores, 1 for M cores and 2 for P cores. If any
+  core is of a class the firmware does not know, all cores get 0: there is no
+  telling where that class belongs, and with one value for all Windows treats
+  the cores as of one kind.
+
   @retval RETURN_SUCCESS            Table holds MadtSize (CpuCount) bytes.
   @retval RETURN_INVALID_PARAMETER  There are no cores, more than APPLE_MAX_CPUS,
                                     or not exactly one of them is the boot core.

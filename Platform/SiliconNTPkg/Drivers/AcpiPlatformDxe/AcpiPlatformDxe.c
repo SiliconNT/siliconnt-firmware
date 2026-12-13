@@ -2,16 +2,16 @@
   Installs the ACPI tables SiliconNT presents to Windows: a machine with a
   standard GICv3, the virtual timer on INTID 27, PSCI over HVC.
 
-  GTDT and FADT are the same on every machine (Gtdt.c, Fadt.c). MADT, DBG2 and
-  DSDT describe the cores and the serial port of the machine the firmware runs
-  on, which it reads from the Apple device tree and, for the MPIDRs, from the
-  table the loader hands over (AppleGetCoreMpidr()); they are built here at boot
-  (AcpiTableBuilder.c). The OEM revision of every table is the number of the
+  GTDT and FADT are the same on every machine (Gtdt.c, Fadt.c). MADT, PPTT, DBG2
+  and DSDT describe the cores and the serial port of the machine the firmware
+  runs on, which it reads from the Apple device tree and, for the MPIDRs, from
+  the table the loader hands over (AppleGetCoreMpidr()); they are built here at
+  boot (AcpiTableBuilder.c, Pptt.c). The OEM revision of every table is the number of the
   chip, also from the device tree.
 
   There is a DBG2 only when there is a serial port (Dbg2Wanted()). Without one,
   when the device tree has no /arm-io/uart0 as when m1n1 runs the guest without
-  a host, the other four tables are the same as with it.
+  a host, the other five tables are the same as with it.
 
   The DSDT also describes the internal disk controller (AnsNode.c), MTP and SMC
   (CoprocessorNode.c), each when the device tree and the table of interrupt numbers
@@ -55,8 +55,8 @@ STATIC CONST CHAR8  *mClassNames[] = {
   [AppleCpuUnknown]     = "unknown",
 };
 
-// MADT, GTDT, FADT, DBG2 and DSDT; DBG2 only with a serial port
-#define MAX_TABLE_COUNT  5
+// MADT, PPTT, GTDT, FADT, DBG2 and DSDT; DBG2 only with a serial port
+#define MAX_TABLE_COUNT  6
 
 // The disk controller, MTP and SMC
 #define MAX_DEVICE_COUNT  3
@@ -316,6 +316,7 @@ AcpiPlatformEntryPoint (
   UINT32                   CreatorRevision;
   BOOLEAN                  WithDbg2;
   VOID                     *Madt;
+  VOID                     *Pptt;
   VOID                     *Dbg2;
   VOID                     *Dsdt;
   VOID                     *Tables[MAX_TABLE_COUNT];
@@ -403,11 +404,13 @@ AcpiPlatformEntryPoint (
   CreatorRevision = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision);
 
   Madt = AllocatePool (MadtSize (CpuCount));
+  Pptt = AllocatePool (PpttSize (Cpus, CpuCount));
   Dbg2 = WithDbg2 ? AllocatePool (Dbg2Size ()) : NULL;
   Dsdt = AllocatePool (DsdtSize (Cpus, CpuCount, Devices, DeviceCount));
 
   TableCount           = 0;
   Tables[TableCount++] = Madt;
+  Tables[TableCount++] = Pptt;
   Tables[TableCount++] = CopyStaticTable (&gStaticGtdt.Header, ChipId);
   Tables[TableCount++] = CopyStaticTable (&gStaticFadt.Header, ChipId);
   if (WithDbg2) {
@@ -436,6 +439,7 @@ AcpiPlatformEntryPoint (
   }
 
   if (!EFI_ERROR (Status)) {
+    PpttBuild (ChipId, CreatorRevision, Cpus, CpuCount, Pptt);
     if (WithDbg2) {
       Dbg2Build (ChipId, CreatorRevision, BootInfo->UartBase, Dbg2);
     }

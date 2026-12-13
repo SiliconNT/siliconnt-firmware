@@ -19,19 +19,21 @@ controller. What it expects from the EL2 layer:
 | WFI | trapped by the EL2 layer |
 | Serial port | the one m1n1 emulates, at the address of `/arm-io/uart0` in the device tree. A tree without that node (m1n1 without a host) means no serial port: the firmware writes to none and installs no DBG2 |
 | Entry | start of the image, `x0` = address of the Apple boot arguments |
+| The cores' MPIDRs | written into guest memory after the EL2 layer has started every core: version 1, the count n, then n 32-bit values, the one at k bits 0-23 of `MPIDR_EL1` of the core whose `cpu-id` is k. The item `CoreMPIDR` of `/chosen/memory-map` gives its address and size. Without it the firmware stops |
 
 What differs between machines is read from the Apple device tree at boot, not built in:
 
 | What | From |
 |---|---|
-| The cores: number, MPIDR, efficiency or performance, which one is the boot core | `/cpus` |
+| The cores: number, class (E, M or P), level 2 cache size, which one is the boot core | `/cpus` |
+| The cores' MPIDRs | the table the EL2 layer writes, above |
 | Address of the serial port | `/arm-io/uart0` |
 | Range of the device registers | `ranges` of `/arm-io` |
 | Number of the chip (the OEM revision of the ACPI tables) | `chip-id` of `/chosen` |
 | The devices the DSDT describes | `/arm-io/ans` and `/arm-io/sart-ans`, the internal disk; `/arm-io/mtp`, `/arm-io/dart-mtp` and `/arm-io/dockchannel-mtp`, the keyboard and the trackpad; `/arm-io/smc` |
 | Memory, framebuffer | the boot arguments |
 
-MADT, DSDT and, with a serial port, DBG2 are built from these at boot; GTDT and FADT are the same everywhere.
+MADT, PPTT, DSDT and, with a serial port, DBG2 are built from these at boot; GTDT and FADT are the same everywhere.
 
 The design is in the SiliconNT repository, in `docs/design/`; the evidence behind
 each of these is in `docs/findings/`.

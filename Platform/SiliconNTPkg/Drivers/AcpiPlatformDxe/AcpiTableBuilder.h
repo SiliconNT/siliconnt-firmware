@@ -1,5 +1,6 @@
 /** @file
-  Builds the ACPI tables whose contents depend on the machine: MADT, DBG2 and DSDT.
+  Builds the ACPI tables whose contents depend on the machine: MADT, PPTT, DBG2
+  and DSDT.
 
   Nothing here calls a firmware service: each function turns its arguments into
   the bytes of one table, in a buffer of the caller. Test/AcpiTablesHostTest
@@ -19,6 +20,24 @@
 #include <Base.h>
 #include <IndustryStandard/Acpi64.h>
 #include <Library/AppleDTLib.h>
+
+// The OEM ID of the tables, except the DSDT
+extern CONST UINT8  gAcpiOemId[6];
+
+/**
+  The header of a table of Length bytes, with the OEM table ID and the creator ID
+  all tables have.
+**/
+VOID
+FillHeader (
+  OUT EFI_ACPI_DESCRIPTION_HEADER  *Header,
+  IN  UINT32                       Signature,
+  IN  UINTN                        Length,
+  IN  UINT8                        Revision,
+  IN  CONST UINT8                  *OemId,
+  IN  UINT32                       OemRevision,
+  IN  UINT32                       CreatorRevision
+  );
 
 /**
   Multiple APIC Description Table: one GICC structure per core, the Distributor,
@@ -52,6 +71,37 @@ MadtBuild (
   IN  UINT64                     DistributorBase,
   IN  UINT64                     RedistributorsBase,
   OUT VOID                       *Table
+  );
+
+/**
+  Processor Properties Topology Table, revision 3 (Pptt.c): a node for the chip,
+  which is the one physical package; under it a node for each cluster, with the
+  cluster's level 2 cache; under each cluster a leaf node for each of its cores.
+
+  The cores of a cluster are those whose MPIDRs have the same Aff1. Aff1 holds the
+  number of the die as well, so the clusters of different dies differ; there is no
+  node for a die. The ACPI processor ID of a leaf node is the number of the core,
+  as in the MADT.
+
+  Every leaf node has the same two level 1 caches, instruction and data. A cache
+  gives only its type, and a level 2 cache also the L2CacheSize of the first core
+  of its cluster when that is not 0. Windows reads the rest from CCSIDR_EL1.
+
+  Cpus are the cores MadtBuild () takes.
+**/
+UINTN
+PpttSize (
+  IN CONST APPLE_CPU  *Cpus,
+  IN UINTN            CpuCount
+  );
+
+VOID
+PpttBuild (
+  IN  UINT32           OemRevision,
+  IN  UINT32           CreatorRevision,
+  IN  CONST APPLE_CPU  *Cpus,
+  IN  UINTN            CpuCount,
+  OUT VOID             *Table
   );
 
 /**

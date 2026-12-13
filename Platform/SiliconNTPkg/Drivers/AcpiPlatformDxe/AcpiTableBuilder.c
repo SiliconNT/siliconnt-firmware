@@ -40,10 +40,9 @@
 // The OEM ID of the tables is the one the static tables this file replaces had.
 // The ASL compiler built the DSDT, and its OEM ID has a space in the sixth place.
 //
-STATIC CONST UINT8  mOemId[6]     = EFI_ACPI_OEM_ID;
+CONST UINT8         gAcpiOemId[6] = EFI_ACPI_OEM_ID;
 STATIC CONST UINT8  mDsdtOemId[6] = { 'A', 'p', 'p', 'l', 'e', ' ' };
 
-STATIC
 VOID
 FillHeader (
   OUT EFI_ACPI_DESCRIPTION_HEADER  *Header,
@@ -161,7 +160,7 @@ MadtBuild (
     EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE,
     MadtSize (CpuCount),
     EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION,
-    mOemId,
+    gAcpiOemId,
     OemRevision,
     CreatorRevision
     );
@@ -265,7 +264,7 @@ Dbg2Build (
     EFI_ACPI_6_4_DEBUG_PORT_2_TABLE_SIGNATURE,
     sizeof (*Dbg2),
     EFI_ACPI_DBG2_DEBUG_DEVICE_INFORMATION_STRUCT_REVISION,
-    mOemId,
+    gAcpiOemId,
     OemRevision,
     CreatorRevision
     );

@@ -24,6 +24,7 @@
   ../../Drivers/AcpiPlatformDxe/AnsNode.c
   ../../Drivers/AcpiPlatformDxe/CoprocessorNode.c
   ../../Drivers/AcpiPlatformDxe/DeviceProperties.c
+  ../../Drivers/AcpiPlatformDxe/Pptt.c
 
 [Packages]
   EmbeddedPkg/EmbeddedPkg.dec

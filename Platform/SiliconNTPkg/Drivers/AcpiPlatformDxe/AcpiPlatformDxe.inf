@@ -2,11 +2,11 @@
 #  ACPI tables as SiliconNT presents them to Windows: a machine with a standard
 #  GICv3, the virtual timer on INTID 27, PSCI over HVC.
 #
-#  GTDT and FADT are constants of this driver. MADT, DBG2 and DSDT are built at
-#  boot from what the Apple device tree says about the cores, the serial port, the
-#  internal disk controller, the coprocessor of the keyboard and the trackpad (MTP)
-#  and the system management controller (SMC), and from the table of interrupt
-#  numbers m1n1 hands over. DBG2 only when the device tree names a serial port.
+#  GTDT and FADT are constants of this driver. MADT, PPTT, DBG2 and DSDT are built
+#  at boot from what the Apple device tree says about the cores, the serial port,
+#  the internal disk controller, the coprocessor of the keyboard and the trackpad
+#  (MTP) and the system management controller (SMC), and from the tables of
+#  interrupt numbers and of the cores' MPIDRs m1n1 hands over. DBG2 only when the device tree names a serial port.
 #  This driver takes the place of MdeModulePkg/Universal/Acpi/AcpiPlatformDxe,
 #  which installs tables stored in the firmware volume as they are.
 #
@@ -35,6 +35,7 @@
   DeviceProperties.h
   Gtdt.c
   Fadt.c
+  Pptt.c
   StaticTables.h
 
 [Packages]

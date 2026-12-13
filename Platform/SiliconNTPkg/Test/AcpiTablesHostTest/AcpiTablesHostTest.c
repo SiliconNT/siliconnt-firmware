@@ -264,6 +264,120 @@ MadtUnknownClass (
 }
 
 ///
+/// A machine, and its PPTT: each structure in the order of the table, a node as
+/// "N<flags> ^<parent> #<ACPI processor ID> <private resources>", a cache as
+/// "C<flags> <cache type> <size> ><next level>"; flags and size in hex, the
+/// other structures by their place in the table, from 0, -1 for none.
+///
+typedef struct {
+  CONST TEST_MACHINE    *Machine;
+  CONST CHAR8           *Expected;
+} PPTT_CASE;
+
+/**
+  The place in Offsets of Offset, -1 if it is not there.
+**/
+STATIC
+INT32
+Place (
+  IN CONST UINT32  *Offsets,
+  IN UINTN         Count,
+  IN UINT32        Offset
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; Index < Count; Index++) {
+    if (Offsets[Index] == Offset) {
+      return (INT32)Index;
+    }
+  }
+
+  return -1;
+}
+
+STATIC
+UNIT_TEST_STATUS
+EFIAPI
+PpttOfCores (
+  IN UNIT_TEST_CONTEXT  Context
+  )
+{
+  CONST PPTT_CASE                        *Case;
+  APPLE_CPU                              Cpus[APPLE_MAX_CPUS];
+  UINTN                                  Count;
+  UINT64                                 UartBase;
+  UINT32                                 ChipId;
+  EFI_ACPI_DESCRIPTION_HEADER            *Header;
+  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR  *Node;
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE      *Cache;
+  UINT32                                 *Resources;
+  UINT32                                 Offsets[64];
+  UINTN                                  Places;
+  UINT32                                 Offset;
+  CHAR8                                  Text[1024];
+  UINTN                                  Used;
+  UINTN                                  Index;
+  UINTN                                  Resource;
+  UNIT_TEST_STATUS                       Status;
+
+  Case   = Context;
+  Status = ReadMachine (Case->Machine, Cpus, &Count, &UartBase, &ChipId);
+  UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
+  PpttBuild (ChipId, CREATOR_REVISION, Cpus, Count, mTable);
+  Header = (VOID *)mTable;
+  UT_ASSERT_EQUAL (Header->Signature, EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE);
+  UT_ASSERT_EQUAL (Header->Revision, 3);
+  UT_ASSERT_EQUAL (Header->OemRevision, ChipId);
+  UT_ASSERT_EQUAL (Header->Length, PpttSize (Cpus, Count));
+
+  for (Places = 0, Offset = sizeof (*Header); Offset < Header->Length; Offset += mTable[Offset + 1]) {
+    UT_ASSERT_TRUE (Places < ARRAY_SIZE (Offsets));
+    Offsets[Places++] = Offset;
+  }
+
+  UT_ASSERT_EQUAL (Offset, Header->Length);
+
+  for (Index = 0, Used = 0; Index < Places; Index++) {
+    Node  = (VOID *)(mTable + Offsets[Index]);
+    Cache = (VOID *)Node;
+    if (Node->Type == EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR) {
+      UT_ASSERT_EQUAL (Node->Length, sizeof (*Node) + Node->NumberOfPrivateResources * sizeof (UINT32));
+      Used += AsciiSPrint (
+                Text + Used,
+                sizeof (Text) - Used,
+                "N%x ^%d #%u",
+                ReadUnaligned32 ((UINT32 *)&Node->Flags),
+                Place (Offsets, Places, Node->Parent),
+                Node->AcpiProcessorId
+                );
+      Resources = (UINT32 *)(Node + 1);
+      for (Resource = 0; Resource < Node->NumberOfPrivateResources; Resource++) {
+        Used += AsciiSPrint (Text + Used, sizeof (Text) - Used, " %d", Place (Offsets, Places, Resources[Resource]));
+      }
+    } else {
+      UT_ASSERT_EQUAL (Cache->Type, EFI_ACPI_6_4_PPTT_TYPE_CACHE);
+      UT_ASSERT_EQUAL (Cache->Length, sizeof (*Cache));
+      Used += AsciiSPrint (
+                Text + Used,
+                sizeof (Text) - Used,
+                "C%x %u %x >%d",
+                ReadUnaligned32 ((UINT32 *)&Cache->Flags),
+                Cache->Attributes.CacheType,
+                Cache->Size,
+                Place (Offsets, Places, Cache->NextLevelOfCache)
+                );
+    }
+
+    Used += AsciiSPrint (Text + Used, sizeof (Text) - Used, ", ");
+  }
+
+  UT_LOG_INFO ("%a\n", Text);
+  UT_ASSERT_EQUAL (AsciiStrCmp (Text, Case->Expected), 0);
+  return UNIT_TEST_PASSED;
+}
+
+///
 /// A package's length before its content of ContentSize bytes, the opcode
 /// excepted (ACPI 6.6, 20.2.4): bits 6-7 of the lead byte the number of bytes
 /// that follow; with none, bits 0-5 the length, else bits 0-3 its low four bits
@@ -703,6 +817,35 @@ STATIC CONST MADT_CASE  mMadtOfM1Ultra = {
   20
 };
 
+//
+// The chip, the level 1 instruction and data caches; then each cluster: its
+// level 2 cache, its node, the leaf nodes of its cores
+//
+#define PPTT_CHIP  "N1 ^-1 #0, C10 1 0 >-1, C10 0 0 >-1, "
+STATIC CONST PPTT_CASE  mPpttOfM4 = {
+  &gM4,
+  PPTT_CHIP
+  "C11 2 400000 >-1, N0 ^0 #0 3, NA ^4 #0 1 2, NA ^4 #1 1 2, NA ^4 #2 1 2, NA ^4 #3 1 2, NA ^4 #4 1 2, NA ^4 #5 1 2, "
+  "C11 2 1000000 >-1, N0 ^0 #0 11, NA ^12 #6 1 2, NA ^12 #7 1 2, NA ^12 #8 1 2, NA ^12 #9 1 2, "
+};
+STATIC CONST PPTT_CASE  mPpttOfM1Ultra = {
+  &gM1Ultra,
+  PPTT_CHIP
+  "C11 2 400000 >-1, N0 ^0 #0 3, NA ^4 #0 1 2, NA ^4 #1 1 2, "
+  "C11 2 C00000 >-1, N0 ^0 #0 7, NA ^8 #2 1 2, NA ^8 #3 1 2, NA ^8 #4 1 2, NA ^8 #5 1 2, "
+  "C11 2 C00000 >-1, N0 ^0 #0 13, NA ^14 #6 1 2, NA ^14 #7 1 2, NA ^14 #8 1 2, NA ^14 #9 1 2, "
+  "C11 2 400000 >-1, N0 ^0 #0 19, NA ^20 #10 1 2, NA ^20 #11 1 2, "
+  "C11 2 C00000 >-1, N0 ^0 #0 23, NA ^24 #12 1 2, NA ^24 #13 1 2, NA ^24 #14 1 2, NA ^24 #15 1 2, "
+  "C11 2 C00000 >-1, N0 ^0 #0 29, NA ^30 #16 1 2, NA ^30 #17 1 2, NA ^30 #18 1 2, NA ^30 #19 1 2, "
+};
+STATIC CONST PPTT_CASE  mPpttOfOther = {
+  &gOther,
+  PPTT_CHIP
+  "C10 2 0 >-1, N0 ^0 #0 3, NA ^4 #0 1 2, NA ^4 #1 1 2, "
+  "C10 2 0 >-1, N0 ^0 #0 7, NA ^8 #2 1 2, NA ^8 #3 1 2, NA ^8 #4 1 2, "
+  "C10 2 0 >-1, N0 ^0 #0 12, NA ^13 #5 1 2, NA ^13 #6 1 2, NA ^13 #7 1 2, "
+};
+
 STATIC CONST PKG_LENGTH_CASE  mPkgLengths[] = {
   { 0,       "\x01",             1 },
   { 63,      "\x41\x04",         2 },   // 65
@@ -724,6 +867,7 @@ main (
 {
   UNIT_TEST_FRAMEWORK_HANDLE  Framework;
   UNIT_TEST_SUITE_HANDLE      Madt;
+  UNIT_TEST_SUITE_HANDLE      Pptt;
   UNIT_TEST_SUITE_HANDLE      Aml;
   UNIT_TEST_SUITE_HANDLE      Dsdt;
   EFI_STATUS                  Status;
@@ -741,6 +885,11 @@ main (
   AddTestCase (Madt, "Eight cores started on core 2: the boot core first, the numbers below it last", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfOther);
   AddTestCase (Madt, "M1 Ultra: twenty cores on two dies", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM1Ultra);
   AddTestCase (Madt, "A core of an unknown class: efficiency class 0 for all", "MadtUnknownClass", MadtUnknownClass, NULL, NULL, NULL);
+
+  CreateUnitTestSuite (&Pptt, Framework, "PPTT", "AcpiTables.Pptt", NULL, NULL);
+  AddTestCase (Pptt, "M4 MacBook Pro: six E cores, four P cores", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfM4);
+  AddTestCase (Pptt, "M1 Ultra: six clusters on two dies", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfM1Ultra);
+  AddTestCase (Pptt, "No l2-cache-size: level 2 caches without a size", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfOther);
 
   CreateUnitTestSuite (&Aml, Framework, "AML", "AcpiTables.Aml", NULL, NULL);
   for (Index = 0; Index < ARRAY_SIZE (mPkgLengths); Index++) {

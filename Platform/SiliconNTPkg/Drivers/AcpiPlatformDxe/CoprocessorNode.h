@@ -22,7 +22,14 @@
 
   The node is made only when every register range and every line can be described.
   Otherwise there is no node, the outcome says why, and the rest of the DSDT is as
-  without it; one of the two nodes does not depend on the other. A range the power
+  without it; one of the two nodes is made without the other.
+
+  MTP's driver writes the trackpad's reset pin through SMC's driver, which must have
+  started first. When both nodes are made, the node of MTP says so with _DEP
+  (MtpStartsAfterSmc()): Windows then starts SMC0 before it does anything with MTP0,
+  whatever the start types of the drivers, and never starts MTP0 when SMC0 does not
+  start (SiliconNT docs/findings/0249). Without the node of SMC there is no _DEP:
+  a name in _DEP that is not a device stops Windows. A range the power
   manager shares, an entry of "reg" of size 0 and an SRAM that cannot be found are
   left out of the node and do not prevent it.
 
@@ -89,6 +96,13 @@ VOID
 FindSmcNode (
   IN  CONST APPLE_BOOT_INFO  *Info,
   OUT COPROCESSOR_NODE       *Node
+  );
+
+// When both nodes are made: MTP0 gets _DEP naming SMC0
+VOID
+MtpStartsAfterSmc (
+  IN OUT COPROCESSOR_NODE        *Mtp,
+  IN     CONST COPROCESSOR_NODE  *Smc
   );
 
 #endif // COPROCESSOR_NODE_H_

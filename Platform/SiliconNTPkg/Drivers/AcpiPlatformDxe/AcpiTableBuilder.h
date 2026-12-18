@@ -115,6 +115,8 @@ typedef struct {
   A device the DSDT describes: Name, four characters; its hardware ID; _UID 0; _CCA
   0, its DMA is not coherent; its register ranges and after them its GIC interrupt
   numbers (GSIVs) in _CRS, in this order; its properties in _DSD, in this order.
+  DependsOn, when not NULL, is the Name of another device of the DSDT: _DEP names
+  it, and the operating system starts that device first.
 **/
 typedef struct {
   CONST CHAR8               *Name;
@@ -125,6 +127,7 @@ typedef struct {
   UINTN                     GsivCount;
   CONST DSDT_PROPERTY       *Properties;
   UINTN                     PropertyCount;
+  CONST CHAR8               *DependsOn;
 } DSDT_DEVICE;
 
 /**

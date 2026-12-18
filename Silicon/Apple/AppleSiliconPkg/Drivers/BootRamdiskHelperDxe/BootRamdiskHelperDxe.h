@@ -14,4 +14,5 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/DebugLib.h>
 #include <Library/AppleDTLib.h>
+#include <Library/UefiBootManagerLib.h>
 #include <Protocol/RamDisk.h>

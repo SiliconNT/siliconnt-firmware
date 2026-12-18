@@ -1,4 +1,5 @@
-# BootRamdiskHelperDxe.inf: Registers the boot disk image the device tree names as a RAM disk.
+# BootRamdiskHelperDxe.inf: Registers the boot disk image the device tree names as a RAM disk,
+# and puts a boot option for it first in BootOrder.
 # Copyright (c) amarioguy (Arminder Singh), 2022.
 [Defines]
   INF_VERSION                    = 0x00010005
@@ -20,15 +21,21 @@
 [LibraryClasses]
   UefiDriverEntryPoint
   UefiBootServicesTableLib
+  UefiBootManagerLib
   DebugLib
   AppleDTLib
 
 [Protocols]
   gEfiRamDiskProtocolGuid                         ## CONSUMES
+  gEfiVariableArchProtocolGuid                    ## CONSUMES
+  gEfiVariableWriteArchProtocolGuid               ## CONSUMES
 
 [Guids]
   gEfiVirtualDiskGuid                             ## CONSUMES ## GUID
 
-# RamDiskDxe must have run: the entry point calls its protocol
+# RamDiskDxe must have run: the entry point calls its protocol. The boot option for the
+# disk is a variable: the variable services must be there to write it
 [Depex]
-  gEfiRamDiskProtocolGuid
+  gEfiRamDiskProtocolGuid AND
+  gEfiVariableArchProtocolGuid AND
+  gEfiVariableWriteArchProtocolGuid

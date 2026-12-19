@@ -41,7 +41,20 @@ BootLogoEnableLogo (
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *GraphicsOutput;
   EDKII_BOOT_LOGO2_PROTOCOL     *BootLogo2;
 
-  if (RETURN_ERROR (AppleGetBootLogo (AppleGetBootInfo (), &Logo))) {
+  Status = AppleGetBootLogo (AppleGetBootInfo (), &Logo);
+  if (Status == RETURN_NOT_FOUND) {
+    return EFI_UNSUPPORTED;
+  }
+
+  if (RETURN_ERROR (Status)) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "BootLogoLib: the logo at 0x%llx, size 0x%llx, version %u, is not used: %r\n",
+      Logo.Base,
+      Logo.Size,
+      Logo.Version,
+      Status
+      ));
     return EFI_UNSUPPORTED;
   }
 

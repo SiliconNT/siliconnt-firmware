@@ -16,12 +16,14 @@
 
 #include <Library/AppleDTLib.h>
 #include <Library/DebugLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 STATIC APPLE_BOOT_LOGO  mLogo;
 
 /**
-  Give the one logo there is, with the place it had on the screen.
+  Give the one logo there is, with the place it had on the screen. The caller
+  frees the pixels (BootLogoLib does, with FreePool), so each call gives a copy.
 
   @param[in]      This       This protocol instance.
   @param[in, out] Instance   Which image: only 0 is there. Set to 1 on return.
@@ -33,6 +35,7 @@ STATIC APPLE_BOOT_LOGO  mLogo;
   @retval EFI_SUCCESS            The logo is returned.
   @retval EFI_INVALID_PARAMETER  A pointer is NULL.
   @retval EFI_NOT_FOUND          *Instance is not 0.
+  @retval EFI_OUT_OF_RESOURCES   There is no memory for the copy.
 **/
 STATIC
 EFI_STATUS
@@ -54,11 +57,18 @@ GetImage (
     return EFI_NOT_FOUND;
   }
 
+  Image->Bitmap = AllocateCopyPool (
+                    (UINTN)mLogo.Header.Width * mLogo.Header.Height * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL),
+                    mLogo.Pixels
+                    );
+  if (Image->Bitmap == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
   *Instance     = 1;
   Image->Flags  = 0;
   Image->Width  = (UINT16)mLogo.Header.Width;
   Image->Height = (UINT16)mLogo.Header.Height;
-  Image->Bitmap = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)mLogo.Pixels;
   *Attribute    = EdkiiPlatformLogoDisplayAttributeLeftTop;
   *OffsetX      = mLogo.Header.X;
   *OffsetY      = mLogo.Header.Y;

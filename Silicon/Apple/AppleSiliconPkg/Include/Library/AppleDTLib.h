@@ -440,7 +440,8 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 //                           entry named "ANS" or "ANS2".
 // RETURN_INVALID_PARAMETER  "devices", "ps-regs" or "clock-gates" is not a whole
 //                           number of entries; the entry's group is not in the
-//                           table, or names an entry past the end of "reg".
+//                           table, or names an entry past the end of "reg";
+//                           "die-stride" is not 64 bits.
 //
 RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, OUT APPLE_MMIO_RANGE *Pmgr);
 

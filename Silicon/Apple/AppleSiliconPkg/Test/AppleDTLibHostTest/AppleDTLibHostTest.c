@@ -379,7 +379,7 @@ AnsNoSecureBar (
 }
 
 /**
-  "clock-gates" names die 1.
+  "clock-gates" names die 1, without and with "die-stride".
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -395,6 +395,11 @@ AnsClockGates (
   UT_ASSERT_STATUS_EQUAL (AppleGetAns (BuiltTree (), &Found), RETURN_SUCCESS);
   UT_ASSERT_STATUS_EQUAL (AppleGetAnsPmgr (BuiltTree (), &Found, &Pmgr), RETURN_SUCCESS);
   UT_ASSERT_EQUAL (Pmgr.Base, 0x380700538 + 0x2000000000);
+
+  BUILD_M4 (EDIT_WORDS ("ans", "clock-gates", 0x10000094), EDIT_WORDS ("pmgr", "die-stride", 0, 0x40));
+  UT_ASSERT_STATUS_EQUAL (AppleGetAns (BuiltTree (), &Found), RETURN_SUCCESS);
+  UT_ASSERT_STATUS_EQUAL (AppleGetAnsPmgr (BuiltTree (), &Found, &Pmgr), RETURN_SUCCESS);
+  UT_ASSERT_EQUAL (Pmgr.Base, 0x380700538 + 0x4000000000);
   return UNIT_TEST_PASSED;
 }
 

@@ -465,6 +465,23 @@ RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 
 //
 
 // Property values are aligned to 4 bytes only, hence the copy
+STATIC RETURN_STATUS ReadU64(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT UINT64 *Value)
+{
+    size_t Length = 0;
+    VOID   *Data  = dt_prop(Node, Key, &Length);
+
+    if(Data == NULL)
+    {
+        return RETURN_NOT_FOUND;
+    }
+    if(Length != sizeof(*Value))
+    {
+        return RETURN_INVALID_PARAMETER;
+    }
+    CopyMem(Value, Data, sizeof(*Value));
+    return RETURN_SUCCESS;
+}
+
 STATIC RETURN_STATUS ReadU32(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT UINT32 *Value)
 {
     size_t Length = 0;
@@ -800,7 +817,7 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 #define PMGR_DEVICE_NAME_SIZE         16
 #define PMGR_FLAG_VIRTUAL             0x10
 #define PMGR_GROUP_SIZE               12    // an entry of "ps-regs" or "ps-groups": "reg" entry, offset, a third value
-#define PMGR_DIE_OFFSET               0x2000000000ULL
+#define PMGR_DIE_OFFSET               0x2000000000ULL // when there is no "die-stride", as on the M1 Ultra
 #define PMGR_DIE_ID_SHIFT             28    // in a value of "clock-gates"
 #define PMGR_REGISTER_SIZE            4
 
@@ -834,7 +851,7 @@ STATIC CONST UINT8 *FindPmgrDevice(IN CONST UINT8 *Devices, IN UINTN Count, IN C
 }
 
 // The die the disk controller is on: from "clock-gates" of /arm-io/ans, else from where its NVMe registers are
-STATIC RETURN_STATUS ReadAnsDie(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, OUT UINT32 *Die)
+STATIC RETURN_STATUS ReadAnsDie(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, IN UINT64 DieStride, OUT UINT32 *Die)
 {
     dt_node_t   *Node = dt_find(Info->DeviceTree, "/arm-io/ans");
     CONST UINT8 *Gates;
@@ -849,7 +866,7 @@ STATIC RETURN_STATUS ReadAnsDie(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_A
     Gates = dt_prop(Node, "clock-gates", &Length);
     if(Gates == NULL || Length == 0)
     {
-        *Die = (UINT32)((Ans->Nvme.Base >> 37) & 3);
+        *Die = (UINT32)(Ans->Nvme.Base / DieStride);
         return RETURN_SUCCESS;
     }
     if(Length % sizeof(UINT32) != 0)
@@ -878,6 +895,7 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
     UINT32           GroupEntry[2];     // an entry of "reg", an offset into it
     UINT64           RegBase;
     UINT64           RegSize;
+    UINT64           DieStride;
     UINT32           Die;
 
     ZeroMem(Pmgr, sizeof(*Pmgr));
@@ -946,13 +964,22 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
         return Status;
     }
 
-    Status = ReadAnsDie(Info, Ans, &Die);
+    Status = ReadU64(Node, "die-stride", &DieStride);
+    if(Status == RETURN_NOT_FOUND)
+    {
+        DieStride = PMGR_DIE_OFFSET;
+    }
+    else if(RETURN_ERROR(Status))
+    {
+        return Status;
+    }
+    Status = ReadAnsDie(Info, Ans, DieStride, &Die);
     if(RETURN_ERROR(Status))
     {
         return Status;
     }
 
-    Pmgr->Base = RegBase + GroupEntry[1] + InGroup + Die * PMGR_DIE_OFFSET;
+    Pmgr->Base = RegBase + GroupEntry[1] + InGroup + Die * DieStride;
     Pmgr->Size = PMGR_REGISTER_SIZE;
     return RETURN_SUCCESS;
 }
@@ -972,23 +999,6 @@ typedef struct
     CONST CHAR8 *Block;
     BOOLEAN     NoLinesNeeded;  // a node without "interrupts" is taken as one without lines
 } DEVICE_BLOCK;
-
-STATIC RETURN_STATUS ReadU64(IN dt_node_t *Node, IN CONST CHAR8 *Key, OUT UINT64 *Value)
-{
-    size_t Length = 0;
-    VOID   *Data  = dt_prop(Node, Key, &Length);
-
-    if(Data == NULL)
-    {
-        return RETURN_NOT_FOUND;
-    }
-    if(Length != sizeof(*Value))
-    {
-        return RETURN_INVALID_PARAMETER;
-    }
-    CopyMem(Value, Data, sizeof(*Value));
-    return RETURN_SUCCESS;
-}
 
 // Two ranges have a byte in common. An empty range has none.
 STATIC BOOLEAN Overlap(IN CONST APPLE_MMIO_RANGE *A, IN CONST APPLE_MMIO_RANGE *B)

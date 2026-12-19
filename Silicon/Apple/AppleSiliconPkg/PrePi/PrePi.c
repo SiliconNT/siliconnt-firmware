@@ -131,6 +131,41 @@ STATIC VOID ReserveAicToGic(IN CONST APPLE_BOOT_INFO *Info)
 }
 
 //
+// SiliconNT: the logo m1n1 copied from the screen (AppleDTLib.h, AppleGetBootLogo).
+// Its memory stays where the loader put it, as boot services data like the table
+// of interrupt numbers: the boot manager draws from it, and Windows gets a copy
+// of its own.
+//
+// Without a logo the firmware boots as before, with text on the screen.
+//
+STATIC VOID ReserveBootLogo(IN CONST APPLE_BOOT_INFO *Info)
+{
+    APPLE_BOOT_LOGO Logo;
+    RETURN_STATUS   Status;
+
+    Status = AppleGetBootLogo(Info, &Logo);
+    if(Status == RETURN_NOT_FOUND) {
+        DEBUG((EFI_D_INFO | EFI_D_LOAD, "No logo: /chosen/memory-map has no BootLogo entry\n"));
+        return;
+    }
+
+    ReserveLoaderRange(Logo.Base, Logo.Size, EfiBootServicesData);
+
+    if(RETURN_ERROR(Status)) {
+        DEBUG(
+            (EFI_D_INFO | EFI_D_LOAD | EFI_D_ERROR,
+            "Logo not used, going on without: base 0x%llx, size 0x%llx, version %u (this firmware reads %u), %u x %u pixels: %r\n",
+            Logo.Base, Logo.Size, Logo.Header.Version, APPLE_BOOT_LOGO_VERSION,
+            Logo.Header.Width, Logo.Header.Height, Status));
+        return;
+    }
+    DEBUG(
+        (EFI_D_INFO | EFI_D_LOAD,
+        "Logo: 0x%llx, %u x %u pixels at %u, %u\n",
+        Logo.Base, Logo.Header.Width, Logo.Header.Height, Logo.Header.X, Logo.Header.Y));
+}
+
+//
 // SiliconNT: the boot arguments and the Apple device tree stay where the loader
 // put them. Tell everything that runs later where they are, and where the serial
 // port is, 0 when there is none (AppleGetBootInfo() in AppleDTLib reads this HOB;
@@ -164,13 +199,14 @@ STATIC VOID PublishBootInfo(IN struct boot_args *BootArgs, OUT APPLE_BOOT_INFO *
 
 //
 // SiliconNT: reserve the boot arguments, the device tree, the table of interrupt
-// numbers and the boot disk image.
+// numbers, the logo and the boot disk image.
 //
 STATIC VOID ReserveLoaderRanges(IN CONST APPLE_BOOT_INFO *Info)
 {
     ReserveLoaderRange((UINTN)Info->BootArgs, sizeof(struct boot_args), EfiBootServicesData);
     ReserveLoaderRange((UINTN)Info->DeviceTree, Info->DeviceTreeSize, EfiBootServicesData);
     ReserveAicToGic(Info);
+    ReserveBootLogo(Info);
     ReserveBootRamdisk(Info);
 }
 

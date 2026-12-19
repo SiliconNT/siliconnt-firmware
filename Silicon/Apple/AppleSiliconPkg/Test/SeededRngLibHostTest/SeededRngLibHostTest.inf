@@ -1,0 +1,30 @@
+## @file
+# Host-based unit test of the HMAC_DRBG of SeededRngLib
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = SeededRngLibHostTest
+  FILE_GUID       = 0BA0C224-D406-43C8-8BA0-9EC4DAD313A2
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  SeededRngLibHostTest.c
+  ../../Library/SeededRngLib/HmacDrbg.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  UnitTestFrameworkPkg/UnitTestFrameworkPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  UnitTestLib

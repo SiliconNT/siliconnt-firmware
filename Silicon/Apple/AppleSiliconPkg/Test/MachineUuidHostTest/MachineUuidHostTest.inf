@@ -1,0 +1,32 @@
+## @file
+# Host-based unit test of the UUID SmbiosInfoDxe works out
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = MachineUuidHostTest
+  FILE_GUID       = 9FEE8233-BCF5-4129-A227-5D1612D98308
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  MachineUuidHostTest.c
+  ../../Drivers/SmbiosInfoDxe/MachineUuid.c
+
+[Packages]
+  CryptoPkg/CryptoPkg.dec
+  MdePkg/MdePkg.dec
+  UnitTestFrameworkPkg/UnitTestFrameworkPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  MemoryAllocationLib
+  UnitTestLib

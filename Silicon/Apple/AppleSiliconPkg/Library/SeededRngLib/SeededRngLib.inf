@@ -1,0 +1,32 @@
+## @file
+# RngLib for RngDxe: an HMAC_DRBG (SHA-256) seeded once with "random-seed" of
+# /chosen in the Apple device tree
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = SeededRngLib
+  FILE_GUID       = 369DCD02-E6BF-46F5-9701-77EB9009854E
+  MODULE_TYPE     = DXE_DRIVER
+  VERSION_STRING  = 1.0
+  LIBRARY_CLASS   = RngLib|DXE_DRIVER
+  CONSTRUCTOR     = SeededRngLibConstructor
+
+[Sources]
+  HmacDrbg.c
+  HmacDrbg.h
+  SeededRngLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleDTLib
+  BaseMemoryLib
+  DebugLib
+
+[Guids]
+  gEfiRngAlgorithmSp80090Hmac256Guid    ## PRODUCES

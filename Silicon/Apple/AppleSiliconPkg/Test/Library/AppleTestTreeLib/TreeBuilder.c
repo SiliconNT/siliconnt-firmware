@@ -234,10 +234,14 @@ BuildMachine (
   }
 
   mUsed = 0;
-  Node (3, 3);
+  Node (
+    3 + EditedProperties (Machine, "device-tree", Machine->RootProperties, Machine->RootPropertyCount, FALSE),
+    3 + NodeCount (Machine->RootNodes, 0, Machine->RootNodeCount)
+    );
   Text ("name", "device-tree");
   Number ("#address-cells", 2);
   Number ("#size-cells", 2);
+  EditedProperties (Machine, "device-tree", Machine->RootProperties, Machine->RootPropertyCount, TRUE);
 
   Node (
     2 + EditedProperties (Machine, "chosen", Machine->ChosenProperties, Machine->ChosenPropertyCount, FALSE),
@@ -273,6 +277,8 @@ BuildMachine (
   Prop ("ranges", Machine->Ranges, (UINT32)(Machine->RangeCount * sizeof (Machine->Ranges[0])));
   Number ("#size-cells", 2);
   BuildNodes (Machine, Machine->ArmIoNodes, 0, Machine->ArmIoNodeCount);
+
+  BuildNodes (Machine, Machine->RootNodes, 0, Machine->RootNodeCount);
 }
 
 CONST APPLE_BOOT_INFO *

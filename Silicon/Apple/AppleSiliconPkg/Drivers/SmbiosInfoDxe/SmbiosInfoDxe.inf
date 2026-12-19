@@ -1,3 +1,11 @@
+## @file
+#  The SMBIOS tables of the machine: Type 0, 1, 2, 3, 4, 16, 17, 19 and 32, put
+#  together at boot from the Apple device tree, MIDR_EL1 and the PCDs the build
+#  sets. The UUID of Type 1 takes SHA-1 from Mu's shared crypto driver.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
 [Defines]
   INF_VERSION                    = 0x00010005
   BASE_NAME                      = SmBiosTableDxe
@@ -6,37 +14,39 @@
   VERSION_STRING                 = 1.0
   ENTRY_POINT                    = SmBiosTableDxeInitialize
 
-[Sources.common]
+[Sources]
+  MachineUuid.c
+  MachineUuid.h
   SmbiosInfoDxe.c
 
-[Pcd]
-  gArmTokenSpaceGuid.PcdSystemMemoryBase
-  gArmTokenSpaceGuid.PcdSystemMemorySize
-  
 [Packages]
   ArmPkg/ArmPkg.dec
-  ArmPlatformPkg/ArmPlatformPkg.dec
+  CryptoPkg/CryptoPkg.dec
   MdePkg/MdePkg.dec
-  EmbeddedPkg/EmbeddedPkg.dec
   MdeModulePkg/MdeModulePkg.dec
   AppleSiliconPkg/AppleSiliconPkg.dec
 
 [LibraryClasses]
+  AppleDTLib
+  ArmLib
+  BaseCryptLib
   BaseLib
-  ReportStatusCodeLib
-  UefiLib
+  BaseMemoryLib
+  CompilerIntrinsicsLib
+  DebugLib
+  MemoryAllocationLib
+  PcdLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
-  BaseMemoryLib
-  DebugLib
-  CompilerIntrinsicsLib
-  AppleDTLib
 
 [Protocols]
   gEfiSmbiosProtocolGuid
-  
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFdSize
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVendor
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareReleaseDateString
+
 [Depex]
   gEfiSmbiosProtocolGuid
-
-[BuildOptions.AARCH64]
-  GCC:*_*_*_CC_FLAGS = -Wno-missing-brace -Wno-error

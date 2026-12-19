@@ -32,6 +32,14 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = SiliconNTPkg/SiliconNT.fdf
 
+  # SHA-1 for the UUID SmbiosInfoDxe works out: Mu's shared crypto driver in DXE,
+  # in TINY_SHA, its flavour with only the SHA hashes. The pinned Mu declares
+  # the package and stuart sets SHARED_CRYPTO_PATH (BaseCryptoDriver_ext_dep.json)
+  DEFINE DXE_CRYPTO_SERVICES     = TINY_SHA
+  DEFINE DXE_CRYPTO_ARCH         = AARCH64
+
+!include $(SHARED_CRYPTO_PATH)/Driver/Bin/CryptoDriver.inc.dsc
+
 [BuildOptions.common]
   *_CLANGPDB_AARCH64_CC_FLAGS = -Wno-unused-const-variable -Wno-sometimes-uninitialized -D CLANG
   *_CLANGPDB_AARCH64_DLINK_FLAGS = /ALIGN:0x1000 /FILEALIGN:0x1000
@@ -57,7 +65,13 @@
 
 [PcdsFixedAtBuild.common]
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVendor|L"SiliconNT"
-  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"0.1"
+  # PlatformBuild.py passes the commit of this repository and the date of that
+  # commit (mm/dd/yyyy), for the firmware table of SMBIOS
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L"0.1-$(FIRMWARE_COMMIT)"
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareReleaseDateString|L"$(FIRMWARE_DATE)"
+  # Only the 64-bit (SMBIOS 3.0) entry point: memory on these machines can start
+  # above 4 GiB, where the 32-bit one cannot live, and Windows reads the 64-bit one
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSmbiosEntryPointProvideMethod|0x2
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"Apple "
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x494645454c505041
@@ -96,6 +110,7 @@
   gArmTokenSpaceGuid.PcdMonitorConduitHvc|TRUE
 
   gAppleSiliconPkgTokenSpaceGuid.PcdSystemMemoryUefiRegionSize|0x8000000
+  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize|0x20000
 
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesData|300
   gEmbeddedTokenSpaceGuid.PcdMemoryTypeEfiRuntimeServicesCode|150
@@ -156,7 +171,6 @@
   OrderedCollectionLib|MdePkg/Library/BaseOrderedCollectionRedBlackTreeLib/BaseOrderedCollectionRedBlackTreeLib.inf
   CompilerIntrinsicsLib|MdePkg/Library/CompilerIntrinsicsLib/CompilerIntrinsicsLib.inf
   FltUsedLib|MdePkg/Library/FltUsedLib/FltUsedLib.inf
-  RngLib|MdePkg/Library/BaseRngLibTimerLib/BaseRngLibTimerLib.inf
 
   # Debug output goes to the serial port
   DebugLib|MdePkg/Library/BaseDebugLibSerialPort/BaseDebugLibSerialPort.inf
@@ -269,9 +283,12 @@
 
 [LibraryClasses.common.DXE_DRIVER, LibraryClasses.common.UEFI_DRIVER, LibraryClasses.common.UEFI_APPLICATION]
   ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
+  # Random numbers through EFI_RNG_PROTOCOL, which RngDxe installs
+  RngLib|MdePkg/Library/DxeRngLib/DxeRngLib.inf
 
 [LibraryClasses.common.DXE_RUNTIME_DRIVER]
   ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
+  RngLib|MdePkg/Library/DxeRngLib/DxeRngLib.inf
   DebugLib|MdePkg/Library/DxeRuntimeDebugLibSerialPort/DxeRuntimeDebugLibSerialPort.inf
   ResetSystemLib|MdeModulePkg/Library/RuntimeResetSystemLib/RuntimeResetSystemLib.inf
   VariablePolicyLib|MdeModulePkg/Library/VariablePolicyLib/VariablePolicyLibRuntimeDxe.inf
@@ -376,3 +393,12 @@
   SiliconNTPkg/Drivers/AcpiPlatformDxe/AcpiPlatformDxe.inf
   MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
   AppleSiliconPkg/Drivers/SmbiosInfoDxe/SmbiosInfoDxe.inf
+
+  # EFI_RNG_PROTOCOL: an HMAC_DRBG seeded with "random-seed" of /chosen in the
+  # Apple device tree. The machine may have no RNDR and the EL2 layer offers no
+  # Arm TRNG.
+  SecurityPkg/RandomNumberGenerator/RngDxe/RngDxe.inf {
+    <LibraryClasses>
+      RngLib|AppleSiliconPkg/Library/SeededRngLib/SeededRngLib.inf
+      ArmTrngLib|MdePkg/Library/BaseArmTrngLibNull/BaseArmTrngLibNull.inf
+  }

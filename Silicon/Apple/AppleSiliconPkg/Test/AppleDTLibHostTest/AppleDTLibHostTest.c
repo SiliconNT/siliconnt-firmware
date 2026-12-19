@@ -379,7 +379,8 @@ AnsNoSecureBar (
 }
 
 /**
-  "clock-gates" names die 1, without and with "die-stride".
+  "clock-gates" names die 1 and "die-stride" of the power manager is
+  0x40_0000_0000, as on the M5 Pro, Max and Ultra.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -391,15 +392,49 @@ AnsClockGates (
   APPLE_ANS         Found;
   APPLE_MMIO_RANGE  Pmgr;
 
-  BUILD_M4 (EDIT_WORDS ("ans", "clock-gates", 0x10000094));
-  UT_ASSERT_STATUS_EQUAL (AppleGetAns (BuiltTree (), &Found), RETURN_SUCCESS);
-  UT_ASSERT_STATUS_EQUAL (AppleGetAnsPmgr (BuiltTree (), &Found, &Pmgr), RETURN_SUCCESS);
-  UT_ASSERT_EQUAL (Pmgr.Base, 0x380700538 + 0x2000000000);
-
   BUILD_M4 (EDIT_WORDS ("ans", "clock-gates", 0x10000094), EDIT_WORDS ("pmgr", "die-stride", 0, 0x40));
   UT_ASSERT_STATUS_EQUAL (AppleGetAns (BuiltTree (), &Found), RETURN_SUCCESS);
   UT_ASSERT_STATUS_EQUAL (AppleGetAnsPmgr (BuiltTree (), &Found, &Pmgr), RETURN_SUCCESS);
   UT_ASSERT_EQUAL (Pmgr.Base, 0x380700538 + 0x4000000000);
+  return UNIT_TEST_PASSED;
+}
+
+/**
+  "clock-gates" names die 1 and the power manager has no "die-stride", as on the
+  M1 Ultra: the distance is how far "cpu-impl-reg" of core 2, first on die 1, is
+  from that of core 0, in the same place on die 0. The values are the M1 Ultra's
+  (macOS 27.2.1, DeviceTree.j375dap).
+**/
+STATIC CONST TEST_CPU  mCpusOfTwoDies[] = {
+  { 0, 0x000, "E", "waiting" }, { 1, 0x100, "P", "running" }, { 2, 0x800, "E", "waiting" },
+};
+
+STATIC
+UNIT_TEST_STATUS
+EFIAPI
+AnsDieFromCores (
+  IN UNIT_TEST_CONTEXT  Context
+  )
+{
+  CONST TEST_EDIT   Edits[] = {
+    EDIT_WORDS ("ans",  "clock-gates",  0x10000094),
+    EDIT_WORDS ("cpu0", "cpu-impl-reg", 0x10050000, 0x02, 0x9008, 0),
+    EDIT_WORDS ("cpu2", "cpu-impl-reg", 0x10050000, 0x22, 0x9008, 0),
+    EDIT_WORDS ("cpu2", "die-id",       1),
+  };
+  TEST_MACHINE      Machine;
+  APPLE_ANS         Found;
+  APPLE_MMIO_RANGE  Pmgr;
+
+  Machine           = gM4;
+  Machine.Cpus      = mCpusOfTwoDies;
+  Machine.CpuCount  = ARRAY_SIZE (mCpusOfTwoDies);
+  Machine.Edits     = Edits;
+  Machine.EditCount = ARRAY_SIZE (Edits);
+  BuildMachine (&Machine);
+  UT_ASSERT_STATUS_EQUAL (AppleGetAns (BuiltTree (), &Found), RETURN_SUCCESS);
+  UT_ASSERT_STATUS_EQUAL (AppleGetAnsPmgr (BuiltTree (), &Found, &Pmgr), RETURN_SUCCESS);
+  UT_ASSERT_EQUAL (Pmgr.Base, 0x380700538 + 0x2000000000);
   return UNIT_TEST_PASSED;
 }
 
@@ -581,7 +616,8 @@ main (
   CreateUnitTestSuite (&Devices, Framework, "Devices", "AppleDTLib.Devices", NULL, NULL);
   AddTestCase (Devices, "M4 MacBook Pro: the disk controller, its power manager register, SART 3", "Ans", Ans, NULL, NULL, NULL);
   AddTestCase (Devices, "Without 'nvme-secure-bar': the NVMe window is entry 3", "AnsNoSecureBar", AnsNoSecureBar, NULL, NULL, NULL);
-  AddTestCase (Devices, "'clock-gates' names die 1", "AnsClockGates", AnsClockGates, NULL, NULL, NULL);
+  AddTestCase (Devices, "'clock-gates' names die 1; 'die-stride'", "AnsClockGates", AnsClockGates, NULL, NULL, NULL);
+  AddTestCase (Devices, "'clock-gates' names die 1; no 'die-stride': from the cores", "AnsDieFromCores", AnsDieFromCores, NULL, NULL, NULL);
   AddTestCase (Devices, "'ps-groups': the same register", "AnsPsGroups", AnsPsGroups, NULL, NULL, NULL);
   AddTestCase (Devices, "'sart,t8015' without 'sart-version': version 0", "SartT8015", SartT8015, NULL, NULL, NULL);
   AddTestCase (Devices, "M4 MacBook Pro: MTP", "Device", Device, NULL, NULL, (VOID *)&mMtpText);

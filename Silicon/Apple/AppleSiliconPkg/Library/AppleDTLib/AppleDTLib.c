@@ -798,7 +798,7 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 // are written after m1n1 v1.9.9 (https://github.com/AsahiLinux/m1n1, commit
 // 809541515659): src/pmgr.c (struct pmgr_device, pmgr_get_psreg(),
 // pmgr_device_get_addr(), pmgr_reset(), pmgr_adt_path_offset_trace(),
-// pmgr_init()), src/pmgr.h (PMGR_DIE_OFFSET, PMGR_DIE_ID), src/nvme.c
+// pmgr_init()), src/pmgr.h (PMGR_DIE_ID), src/nvme.c
 // (nvme_init(): the die; the shutdown: "ANS", then "ANS2").
 //
 // Those files carry this notice:
@@ -817,7 +817,6 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 #define PMGR_DEVICE_NAME_SIZE         16
 #define PMGR_FLAG_VIRTUAL             0x10
 #define PMGR_GROUP_SIZE               12    // an entry of "ps-regs" or "ps-groups": "reg" entry, offset, a third value
-#define PMGR_DIE_OFFSET               0x2000000000ULL // when there is no "die-stride", as on the M1 Ultra
 #define PMGR_DIE_ID_SHIFT             28    // in a value of "clock-gates"
 #define PMGR_REGISTER_SIZE            4
 
@@ -850,6 +849,146 @@ STATIC CONST UINT8 *FindPmgrDevice(IN CONST UINT8 *Devices, IN UINTN Count, IN C
     return NULL;
 }
 
+//
+// The distance between dies. m1n1 takes 0x20_0000_0000 for every chip
+// (PMGR_DIE_OFFSET); the dies of the M5 Pro, Max and Ultra are 0x40_0000_0000
+// apart. From the M2 on the power manager gives it as "die-stride". The M1 Ultra
+// has none; there it is how far the registers of a core on die 1 are from those of
+// the core in the same place on die 0, "cpu-impl-reg" of the two. In macOS
+// 27.2.1's device trees that distance is "die-stride" wherever there is one.
+//
+typedef struct
+{
+    UINT32        Die;      // pass 1: the die of the first core off die 0; 0 when there is none
+    UINT32        Place;    // pass 1: that core's cluster and core on its die
+    UINT64        Impl;     // pass 1: the first value of its "cpu-impl-reg"
+    BOOLEAN       Found;    // pass 2: the core at Place on die 0 was found
+    UINT64        Impl0;    // pass 2: the first value of its "cpu-impl-reg"
+    RETURN_STATUS Status;
+} DIE_WALK;
+
+// A core's die, "die-id", which chips with one die do not have; its cluster and
+// core on the die, bits 0-10 of "reg"
+STATIC RETURN_STATUS ReadCorePlace(IN dt_node_t *Node, OUT UINT32 *Die, OUT UINT32 *Place)
+{
+    UINT32        Reg;
+    RETURN_STATUS Status = ReadU32(Node, "die-id", Die);
+
+    if(Status == RETURN_NOT_FOUND)
+    {
+        *Die   = 0;
+        Status = RETURN_SUCCESS;
+    }
+    if(!RETURN_ERROR(Status))
+    {
+        Status = ReadU32(Node, "reg", &Reg);
+    }
+    if(!RETURN_ERROR(Status))
+    {
+        *Place = Reg & 0x7FF;
+    }
+    return Status;
+}
+
+// The first value of a core's "cpu-impl-reg": where its registers are
+STATIC RETURN_STATUS ReadCoreRegisters(IN dt_node_t *Node, OUT UINT64 *Impl)
+{
+    size_t Length = 0;
+    VOID   *Data  = dt_prop(Node, "cpu-impl-reg", &Length);
+
+    if(Data == NULL)
+    {
+        return RETURN_NOT_FOUND;
+    }
+    if(Length < sizeof(*Impl))
+    {
+        return RETURN_INVALID_PARAMETER;
+    }
+    CopyMem(Impl, Data, sizeof(*Impl));
+    return RETURN_SUCCESS;
+}
+
+// Pass 1, called for /cpus (depth 0), its children (1) and whatever is below them
+static int FindCoreOffDie0(void *a, dt_node_t *Node, int Depth)
+{
+    DIE_WALK *Walk = a;
+
+    if(Depth != 1)
+    {
+        return 0;
+    }
+    Walk->Status = ReadCorePlace(Node, &Walk->Die, &Walk->Place);
+    if(!RETURN_ERROR(Walk->Status) && Walk->Die == 0)
+    {
+        return 0;
+    }
+    if(!RETURN_ERROR(Walk->Status))
+    {
+        Walk->Status = ReadCoreRegisters(Node, &Walk->Impl);
+    }
+    return 1;
+}
+
+// Pass 2, called as pass 1
+static int FindCoreOnDie0(void *a, dt_node_t *Node, int Depth)
+{
+    DIE_WALK *Walk = a;
+    UINT32   Die;
+    UINT32   Place;
+
+    if(Depth != 1)
+    {
+        return 0;
+    }
+    Walk->Status = ReadCorePlace(Node, &Die, &Place);
+    if(!RETURN_ERROR(Walk->Status) && (Die != 0 || Place != Walk->Place))
+    {
+        return 0;
+    }
+    if(!RETURN_ERROR(Walk->Status))
+    {
+        Walk->Found  = TRUE;
+        Walk->Status = ReadCoreRegisters(Node, &Walk->Impl0);
+    }
+    return 1;
+}
+
+// The distance between dies; 0 when all cores are on die 0
+STATIC RETURN_STATUS ReadDieStride(IN CONST APPLE_BOOT_INFO *Info, IN dt_node_t *Pmgr, OUT UINT64 *Stride)
+{
+    DIE_WALK      Walk = { 0 };
+    dt_node_t     *Cpus;
+    RETURN_STATUS Status = ReadU64(Pmgr, "die-stride", Stride);
+
+    if(Status != RETURN_NOT_FOUND)
+    {
+        return Status;
+    }
+    *Stride = 0;
+    Cpus    = dt_find(Info->DeviceTree, "/cpus");
+    if(Cpus == NULL)
+    {
+        return RETURN_NOT_FOUND;
+    }
+    Walk.Status = RETURN_SUCCESS;
+    dt_parse(Cpus, 0, NULL, &FindCoreOffDie0, &Walk, NULL, NULL);
+    if(RETURN_ERROR(Walk.Status) || Walk.Die == 0)
+    {
+        return Walk.Status;
+    }
+    dt_parse(Cpus, 0, NULL, &FindCoreOnDie0, &Walk, NULL, NULL);
+    if(RETURN_ERROR(Walk.Status))
+    {
+        return Walk.Status;
+    }
+    if(!Walk.Found)
+    {
+        return RETURN_NOT_FOUND;
+    }
+    *Stride = (Walk.Impl - Walk.Impl0) / Walk.Die;
+    return RETURN_SUCCESS;
+}
+
 // The die the disk controller is on: from "clock-gates" of /arm-io/ans, else from where its NVMe registers are
 STATIC RETURN_STATUS ReadAnsDie(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, IN UINT64 DieStride, OUT UINT32 *Die)
 {
@@ -866,7 +1005,7 @@ STATIC RETURN_STATUS ReadAnsDie(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_A
     Gates = dt_prop(Node, "clock-gates", &Length);
     if(Gates == NULL || Length == 0)
     {
-        *Die = (UINT32)(Ans->Nvme.Base / DieStride);
+        *Die = DieStride == 0 ? 0 : (UINT32)(Ans->Nvme.Base / DieStride);
         return RETURN_SUCCESS;
     }
     if(Length % sizeof(UINT32) != 0)
@@ -964,12 +1103,8 @@ RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS
         return Status;
     }
 
-    Status = ReadU64(Node, "die-stride", &DieStride);
-    if(Status == RETURN_NOT_FOUND)
-    {
-        DieStride = PMGR_DIE_OFFSET;
-    }
-    else if(RETURN_ERROR(Status))
+    Status = ReadDieStride(Info, Node, &DieStride);
+    if(RETURN_ERROR(Status))
     {
         return Status;
     }

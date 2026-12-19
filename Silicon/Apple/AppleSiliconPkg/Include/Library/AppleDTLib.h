@@ -431,19 +431,26 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 //   the 32-bit value at byte 16 of the entry and the last term its low 24 bits.
 //   The die is bits 28-31 of the first value of "clock-gates" of /arm-io/ans;
 //   when that is empty or missing, Ans->Nvme.Base divided by the distance between
-//   dies. The distance is the 64-bit "die-stride" of the power manager; m1n1's
-//   0x20_0000_0000 when there is none.
+//   dies. The distance is the 64-bit "die-stride" of the power manager. Without
+//   it, a core on die n ("die-id" of /cpus/cpu<k>) and the core in the same place
+//   on die 0 (bits 0-10 of "reg") are found, and the distance is how far apart
+//   the first values of their "cpu-impl-reg" are, divided by n; 0 when no core is
+//   off die 0.
 //
 // Ans is what AppleGetAns() read. With any status but RETURN_SUCCESS, *Pmgr is
 // all 0 and no disk controller is described.
 //
 // RETURN_NOT_FOUND          No power manager node; it has no "reg", no "devices",
 //                           or neither "ps-regs" nor "ps-groups" with a value; no
-//                           entry named "ANS" or "ANS2".
+//                           entry named "ANS" or "ANS2". Without "die-stride": no
+//                           /cpus; no core on die 0 in the place of the first core
+//                           off die 0; one of the two has no "reg" or no
+//                           "cpu-impl-reg".
 // RETURN_INVALID_PARAMETER  "devices", "ps-regs" or "clock-gates" is not a whole
 //                           number of entries; the entry's group is not in the
 //                           table, or names an entry past the end of "reg";
-//                           "die-stride" is not 64 bits.
+//                           "die-stride" is not 64 bits; "die-id" or "reg" of a
+//                           core is not 32 bits, "cpu-impl-reg" shorter than 64.
 //
 RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, OUT APPLE_MMIO_RANGE *Pmgr);
 

@@ -499,7 +499,7 @@ SmBiosTableDxeInitialize (
   EFI_STATUS          Status;
   APPLE_BOOT_INFO     *Info;
   APPLE_MACHINE_INFO  Machine;
-  APPLE_CPU           Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU           *Cpus;
   UINTN               CpuCount;
 
   //
@@ -513,12 +513,13 @@ SmBiosTableDxeInitialize (
   // (MemoryInitPeiLib), so a failure here is not expected.
   //
   Info   = AppleGetBootInfo ();
-  Status = AppleGetCpus (Info, Cpus, &CpuCount);
+  Status = AppleGetCpus (Info, &Cpus, &CpuCount);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "SmbiosInfoDxe: cannot read the cores from /cpus in the device tree: %r. No SMBIOS tables.\n", Status));
     return EFI_DEVICE_ERROR;
   }
 
+  FreePool (Cpus);
   AppleGetMachineInfo (Info, &Machine);
 
   Status = AddFirmware ();

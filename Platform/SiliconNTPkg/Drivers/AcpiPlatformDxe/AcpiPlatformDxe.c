@@ -4,8 +4,8 @@
 
   GTDT and FADT are the same on every machine (Gtdt.c, Fadt.c). MADT, PPTT, DBG2
   and DSDT describe the cores and the serial port of the machine the firmware
-  runs on, which it reads from the Apple device tree and, for the MPIDRs, from
-  the table the loader hands over (AppleGetCoreMpidr()); they are built here at
+  runs on, which it reads from the Apple device tree and, for the MPIDRs and the
+  levels of cache, from the table the loader hands over (AppleGetCoreMpidr()); they are built here at
   boot (AcpiTableBuilder.c, Pptt.c). The OEM revision of every table is the number of the
   chip, also from the device tree.
 
@@ -310,7 +310,7 @@ AcpiPlatformEntryPoint (
   EFI_STATUS               Status;
   EFI_ACPI_TABLE_PROTOCOL  *AcpiTable;
   APPLE_BOOT_INFO          *BootInfo;
-  APPLE_CPU                Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU                *Cpus;
   UINTN                    CpuCount;
   UINT32                   ChipId;
   UINT32                   CreatorRevision;
@@ -338,7 +338,7 @@ AcpiPlatformEntryPoint (
     return EFI_DEVICE_ERROR;
   }
 
-  Status = AppleGetCpus (BootInfo, Cpus, &CpuCount);
+  Status = AppleGetCpus (BootInfo, &Cpus, &CpuCount);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AcpiPlatformDxe: cannot read the cores from /cpus in the device tree: %r. No ACPI tables.\n", Status));
     return EFI_DEVICE_ERROR;
@@ -347,9 +347,10 @@ AcpiPlatformEntryPoint (
   for (Index = 0; Index < CpuCount; Index++) {
     DEBUG ((
       DEBUG_INFO,
-      "AcpiPlatformDxe: core %u, MPIDR 0x%lx, class %a, L2 cache 0x%x bytes%a\n",
+      "AcpiPlatformDxe: core %u, MPIDR 0x%lx, CLIDR 0x%x, class %a, L2 cache 0x%x bytes%a\n",
       Cpus[Index].Number,
       Cpus[Index].Mpidr,
+      Cpus[Index].Clidr,
       mClassNames[Cpus[Index].Class],
       Cpus[Index].L2CacheSize,
       Cpus[Index].Boot ? ", boot core" : ""
@@ -382,6 +383,7 @@ AcpiPlatformEntryPoint (
     MtpBuffers.Size = MTP_BUFFERS_SIZE;
     if (MtpBuffers.Base == 0) {
       DEBUG ((DEBUG_ERROR, "AcpiPlatformDxe: cannot reserve 0x%lx bytes for MTP's driver. No ACPI tables.\n", MtpBuffers.Size));
+      FreePool (Cpus);
       return EFI_OUT_OF_RESOURCES;
     }
 
@@ -449,7 +451,7 @@ AcpiPlatformEntryPoint (
       Dbg2Build (ChipId, CreatorRevision, BootInfo->UartBase, Dbg2);
     }
 
-    Status = DsdtBuild (ChipId, CreatorRevision, Cpus, CpuCount, Devices, DeviceCount, Dsdt);
+    DsdtBuild (ChipId, CreatorRevision, Cpus, CpuCount, Devices, DeviceCount, Dsdt);
   }
 
   //
@@ -478,6 +480,8 @@ AcpiPlatformEntryPoint (
       FreePool (Tables[Index]);
     }
   }
+
+  FreePool (Cpus);
 
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "AcpiPlatformDxe: cannot build or install the ACPI tables: %r\n", Status));

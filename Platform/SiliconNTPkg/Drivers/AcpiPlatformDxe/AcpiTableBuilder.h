@@ -54,8 +54,8 @@ FillHeader (
   the cores as of one kind.
 
   @retval RETURN_SUCCESS            Table holds MadtSize (CpuCount) bytes.
-  @retval RETURN_INVALID_PARAMETER  There are no cores, more than APPLE_MAX_CPUS,
-                                    or not exactly one of them is the boot core.
+  @retval RETURN_INVALID_PARAMETER  There are no cores, or not exactly one of them
+                                    is the boot core.
 **/
 UINTN
 MadtSize (
@@ -76,16 +76,21 @@ MadtBuild (
 /**
   Processor Properties Topology Table, revision 3 (Pptt.c): a node for the chip,
   which is the one physical package; under it a node for each cluster, with the
-  cluster's level 2 cache; under each cluster a leaf node for each of its cores.
+  cache the cluster shares; under each cluster a leaf node for each of its cores.
 
   The cores of a cluster are those whose MPIDRs have the same Aff1. Aff1 holds the
   number of the die as well, so the clusters of different dies differ; there is no
   node for a die. The ACPI processor ID of a leaf node is the number of the core,
   as in the MADT.
 
-  Every leaf node has the same two level 1 caches, instruction and data. A cache
-  gives only its type, and a level 2 cache also the L2CacheSize of the first core
-  of its cluster when that is not 0. Windows reads the rest from CCSIDR_EL1.
+  The levels of cache of a core are those its CLIDR_EL1 reports. The last level is
+  the one its cluster shares: a unified cache on the cluster node, with the
+  L2CacheSize of the first core of the cluster when that is not 0. The levels
+  below are the core's own: a chain from the leaf node, level 1 first, each cache
+  instruction, data or unified as CLIDR_EL1 says, the last private level's next
+  level 0. Cores with the same CLIDR_EL1 share one set of private caches. A cache
+  gives only its type, and the shared one its size; Windows reads the rest from
+  CCSIDR_EL1.
 
   Cpus are the cores MadtBuild () takes.
 **/
@@ -188,12 +193,9 @@ typedef struct {
 /**
   Differentiated System Description Table: a processor device for each core, in
   the order of Cpus, then the devices, in the order of Devices. The _UID of a
-  processor device is the number of the core; its name is "CPU" and one character
-  for the number, 0-9 then A-Z.
-
-  @retval RETURN_SUCCESS            Table holds DsdtSize () bytes.
-  @retval RETURN_INVALID_PARAMETER  A core number is 36 or above: there is no
-                                    name for it. DsdtSize () is 0 then.
+  processor device is the number of the core; its name is "C" and the number in
+  three hexadecimal digits, as Project Mu's DynamicTablesPkg names them: core 0
+  is C000.
 **/
 UINTN
 DsdtSize (
@@ -203,7 +205,7 @@ DsdtSize (
   IN UINTN              DeviceCount
   );
 
-RETURN_STATUS
+VOID
 DsdtBuild (
   IN  UINT32             OemRevision,
   IN  UINT32             CreatorRevision,

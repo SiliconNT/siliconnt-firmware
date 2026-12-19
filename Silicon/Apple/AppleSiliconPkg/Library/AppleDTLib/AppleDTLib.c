@@ -31,6 +31,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/HobLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/AppleDTLib.h>
 
@@ -451,7 +452,7 @@ RETURN_STATUS AppleGetCoreMpidr(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CORE_M
     }
 
     Table->Count = Words[1];
-    Table->Mpidr = &Words[2];
+    Table->Entry = (CONST APPLE_CORE_MPIDR_ENTRY *)&Words[2];
     return RETURN_SUCCESS;
 }
 
@@ -1536,12 +1537,9 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
         return 1;
     }
 
+    // A core is added only once its number is below Table->Count and no other
+    // core's: Walk->Cpus, of Table->Count entries, holds them all
     Walk->Status = RETURN_INVALID_PARAMETER;
-    if(Cpu.Number >= APPLE_MAX_CPUS)
-    {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: the highest number m1n1 takes is %u\n", Cpu.Number, APPLE_MAX_CPUS - 1));
-        return 1;
-    }
     for(Index = 0; Index < Walk->Count; Index++)
     {
         if(Walk->Cpus[Index].Number == Cpu.Number)
@@ -1552,7 +1550,7 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
     }
     if(Cpu.Number >= Walk->Table->Count)
     {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: the table of MPIDRs has %u entries\n", Cpu.Number, Walk->Table->Count));
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: the table of the cores has %u entries\n", Cpu.Number, Walk->Table->Count));
         return 1;
     }
     if(dt_prop(Node, "state", NULL) == NULL)
@@ -1560,7 +1558,8 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
         DEBUG((DEBUG_ERROR, "AppleGetCpus: core %u: no \"state\"\n", Cpu.Number));
         return 1;
     }
-    Cpu.Mpidr = Walk->Table->Mpidr[Cpu.Number];
+    Cpu.Mpidr = Walk->Table->Entry[Cpu.Number].Mpidr;
+    Cpu.Clidr = Walk->Table->Entry[Cpu.Number].Clidr;
     Cpu.Class = CpuClass(Node);
     if(Cpu.Class == AppleCpuUnknown)
     {
@@ -1578,15 +1577,41 @@ static int CpuWalkNode(void *a, dt_node_t *Node, int Depth)
     return 0;
 }
 
-RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, OUT UINTN *Count)
+// The cores of /cpus into Walk->Cpus, which has room for Walk->Table->Count
+STATIC RETURN_STATUS WalkCpus(IN dt_node_t *Cpus, IN OUT CPU_WALK *Walk)
+{
+    UINTN Index;
+    UINTN Running = 0;
+
+    dt_parse(Cpus, 0, NULL, &CpuWalkNode, Walk, NULL, NULL);
+    if(RETURN_ERROR(Walk->Status))
+    {
+        return Walk->Status;
+    }
+    if(Walk->Count == 0)
+    {
+        return RETURN_NOT_FOUND;
+    }
+    for(Index = 0; Index < Walk->Count; Index++)
+    {
+        Running += Walk->Cpus[Index].Boot ? 1 : 0;
+    }
+    if(Running != 1)
+    {
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: %u cores are running, not one\n", (UINT32)Running));
+        return RETURN_INVALID_PARAMETER;
+    }
+    return RETURN_SUCCESS;
+}
+
+RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU **Cpus, OUT UINTN *Count)
 {
     APPLE_CORE_MPIDR Table;
-    CPU_WALK         Walk = { &Table, Cpus, 0, RETURN_SUCCESS };
+    CPU_WALK         Walk = { &Table, NULL, 0, RETURN_SUCCESS };
     dt_node_t        *Node;
-    UINTN            Index;
-    UINTN            Running = 0;
     RETURN_STATUS    Status;
 
+    *Cpus  = NULL;
     *Count = 0;
 
     Status = AppleGetCoreMpidr(Info, &Table);
@@ -1595,10 +1620,10 @@ RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, 
         case RETURN_SUCCESS:
             break;
         case RETURN_NOT_FOUND:
-            DEBUG((DEBUG_ERROR, "AppleGetCpus: /chosen/memory-map has no CoreMPIDR entry: the loader handed over no MPIDRs\n"));
+            DEBUG((DEBUG_ERROR, "AppleGetCpus: /chosen/memory-map has no CoreMPIDR entry: the loader handed over no table of the cores\n"));
             return Status;
         case RETURN_INCOMPATIBLE_VERSION:
-            DEBUG((DEBUG_ERROR, "AppleGetCpus: the table of MPIDRs at 0x%lx is of version %u, not %u\n", Table.Base, Table.Version, APPLE_CORE_MPIDR_VERSION));
+            DEBUG((DEBUG_ERROR, "AppleGetCpus: the table of the cores at 0x%lx is of version %u, not %u\n", Table.Base, Table.Version, APPLE_CORE_MPIDR_VERSION));
             return Status;
         default:
             DEBUG((DEBUG_ERROR, "AppleGetCpus: the CoreMPIDR entry of /chosen/memory-map is not 16 bytes long: %r\n", Status));
@@ -1610,25 +1635,21 @@ RETURN_STATUS AppleGetCpus(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CPU *Cpus, 
     {
         return RETURN_NOT_FOUND;
     }
-    dt_parse(Node, 0, NULL, &CpuWalkNode, &Walk, NULL, NULL);
-    if(RETURN_ERROR(Walk.Status))
+    Walk.Cpus = AllocatePool(Table.Count * sizeof(APPLE_CPU));
+    if(Walk.Cpus == NULL)
     {
-        return Walk.Status;
-    }
-    if(Walk.Count == 0)
-    {
-        return RETURN_NOT_FOUND;
-    }
-    for(Index = 0; Index < Walk.Count; Index++)
-    {
-        Running += Cpus[Index].Boot ? 1 : 0;
-    }
-    if(Running != 1)
-    {
-        DEBUG((DEBUG_ERROR, "AppleGetCpus: %u cores are running, not one\n", (UINT32)Running));
-        return RETURN_INVALID_PARAMETER;
+        DEBUG((DEBUG_ERROR, "AppleGetCpus: no memory for a list of %u cores\n", Table.Count));
+        return RETURN_OUT_OF_RESOURCES;
     }
 
+    Status = WalkCpus(Node, &Walk);
+    if(RETURN_ERROR(Status))
+    {
+        FreePool(Walk.Cpus);
+        return Status;
+    }
+
+    *Cpus  = Walk.Cpus;
     *Count = Walk.Count;
     return RETURN_SUCCESS;
 }

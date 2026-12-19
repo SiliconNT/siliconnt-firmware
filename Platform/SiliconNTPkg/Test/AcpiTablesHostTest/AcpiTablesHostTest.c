@@ -1,13 +1,14 @@
 /** @file
   Host-based unit tests of the ACPI tables the firmware builds at boot (MADT,
-  DBG2, DSDT): from a device tree the test builds, through Library/AppleDTLib, to
-  what Drivers/AcpiPlatformDxe produces.
+  PPTT, DBG2, DSDT): from a device tree the test builds, through
+  Library/AppleDTLib, to what Drivers/AcpiPlatformDxe produces.
 
-  For the tree of the M4 MacBook Pro the MADT, the DBG2 and the DSDT of the cores
-  must be the tables the firmware had as static tables before (commit 816ea14),
-  byte for byte, but for the efficiency class of the performance cores in the
-  MADT (ExpectedAml.h). The DSDTs of the small cases must be what the ASL compiler made
-  of their ASL (ExpectedAml.h). The nodes of the disk controller, MTP and SMC
+  For the tree of the M4 MacBook Pro the MADT and the DBG2 must be the tables the
+  firmware had as static tables before (commit 816ea14), byte for byte, but for
+  the efficiency class of the performance cores in the MADT; the DSDT of the
+  cores must be what the ASL compiler made of its ASL, which is that of 816ea14
+  with the cores named C000 to C009 (ExpectedAml.h). The DSDTs of the small cases
+  must be what the ASL compiler made of their ASL (ExpectedAml.h). The nodes of the disk controller, MTP and SMC
   must hold the resources of the node the M4 MacBook Pro must get, written from
   the tree of run R46 by other means than the firmware's code (SiliconNT
   docs/findings/0086).
@@ -26,6 +27,7 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UnitTestLib.h>
 
@@ -55,14 +57,14 @@ STATIC COPROCESSOR_NODE  mMtp;
 STATIC COPROCESSOR_NODE  mSmc;
 
 /**
-  What the firmware reads from the tree of Machine: the cores, the serial port as
-  the entry code does (no uart0 is no port), the chip.
+  What the firmware reads from the tree of Machine: the cores, which the caller
+  frees, the serial port as the entry code does (no uart0 is no port), the chip.
 **/
 STATIC
 UNIT_TEST_STATUS
 ReadMachine (
   IN CONST TEST_MACHINE  *Machine,
-  OUT APPLE_CPU          *Cpus,
+  OUT APPLE_CPU          **Cpus,
   OUT UINTN              *Count,
   OUT UINT64             *UartBase,
   OUT UINT32             *ChipId
@@ -139,7 +141,7 @@ BuildM4Dsdt (
 {
   TEST_MACHINE       Machine;
   CONST DSDT_DEVICE  *Devices[3];
-  APPLE_CPU          Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU          *Cpus;
   UINTN              Count;
   UINT32             ChipId;
   UNIT_TEST_STATUS   Status;
@@ -149,7 +151,7 @@ BuildM4Dsdt (
   Machine.ArmIoNodeCount = ARRAY_SIZE (mArmIoOfM4Whole);
   Machine.Edits          = Edits;
   Machine.EditCount      = EditCount;
-  Status                 = ReadMachine (&Machine, Cpus, &Count, UartBase, &ChipId);
+  Status                 = ReadMachine (&Machine, &Cpus, &Count, UartBase, &ChipId);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
   Status = FindNodes (BuiltTree ());
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
@@ -159,16 +161,17 @@ BuildM4Dsdt (
   *Size      = DsdtSize (Cpus, Count, Devices, ARRAY_SIZE (Devices));
   UT_ASSERT_TRUE (*Size < sizeof (mTable));
   SetMem (Dsdt, *Size + 1, 0xa5);
-  UT_ASSERT_STATUS_EQUAL (DsdtBuild (ChipId, CREATOR_REVISION, Cpus, Count, Devices, ARRAY_SIZE (Devices), Dsdt), RETURN_SUCCESS);
+  DsdtBuild (ChipId, CREATOR_REVISION, Cpus, Count, Devices, ARRAY_SIZE (Devices), Dsdt);
+  FreePool (Cpus);
   UT_ASSERT_EQUAL (Dsdt[*Size], 0xa5);
   return UNIT_TEST_PASSED;
 }
 
 /**
-  The tables of the M4 MacBook Pro are the static ones of 816ea14: the MADT, all
-  884 bytes, with efficiency class 2 for the performance cores; the DBG2, all 84 bytes; the DSDT of the cores, all 331 bytes but the
-  checksum (byte 9) and the creator (bytes 28-35), which the ASL compiler that
-  made it filled in.
+  The tables of the M4 MacBook Pro: the MADT, all 884 bytes, that of 816ea14 with
+  efficiency class 2 for the performance cores; the DBG2, all 84 bytes, that of
+  816ea14; the DSDT of the cores, all 331 bytes but the checksum (byte 9) and the
+  creator (bytes 28-35), which the ASL compiler that made it filled in.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -177,13 +180,13 @@ StaticTables (
   IN UNIT_TEST_CONTEXT  Context
   )
 {
-  APPLE_CPU         Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU         *Cpus;
   UINTN             Count;
   UINT64            UartBase;
   UINT32            ChipId;
   UNIT_TEST_STATUS  Status;
 
-  Status = ReadMachine (&gM4, Cpus, &Count, &UartBase, &ChipId);
+  Status = ReadMachine (&gM4, &Cpus, &Count, &UartBase, &ChipId);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
 
   UT_ASSERT_EQUAL (MadtSize (Count), sizeof (mStaticMadt));
@@ -196,7 +199,8 @@ StaticTables (
   UT_ASSERT_MEM_EQUAL (mTable, mStaticDbg2, sizeof (mStaticDbg2));
 
   UT_ASSERT_EQUAL (DsdtSize (Cpus, Count, NULL, 0), sizeof (mStaticDsdt));
-  UT_ASSERT_STATUS_EQUAL (DsdtBuild (ChipId, CREATOR_REVISION, Cpus, Count, NULL, 0, mTable), RETURN_SUCCESS);
+  DsdtBuild (ChipId, CREATOR_REVISION, Cpus, Count, NULL, 0, mTable);
+  FreePool (Cpus);
   UT_ASSERT_MEM_EQUAL (mTable, mStaticDsdt, 9);
   UT_ASSERT_MEM_EQUAL (mTable + 10, mStaticDsdt + 10, 18);
   UT_ASSERT_MEM_EQUAL (mTable + 36, mStaticDsdt + 36, sizeof (mStaticDsdt) - 36);
@@ -221,7 +225,7 @@ MadtOfCores (
   )
 {
   CONST MADT_CASE              *Case;
-  APPLE_CPU                    Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU                    *Cpus;
   UINTN                        Count;
   UINT64                       UartBase;
   UINT32                       ChipId;
@@ -233,9 +237,10 @@ MadtOfCores (
   UNIT_TEST_STATUS             Status;
 
   Case   = Context;
-  Status = ReadMachine (Case->Machine, Cpus, &Count, &UartBase, &ChipId);
+  Status = ReadMachine (Case->Machine, &Cpus, &Count, &UartBase, &ChipId);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
   UT_ASSERT_STATUS_EQUAL (MadtBuild (ChipId, CREATOR_REVISION, Cpus, Count, DISTRIBUTOR_BASE, REDISTRIBUTORS_BASE, mTable), RETURN_SUCCESS);
+  FreePool (Cpus);
   Gicc = (VOID *)(mTable + sizeof (EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER));
   for (Index = 0, Used = 0; Index < Count; Index++) {
     Used += AsciiSPrint (
@@ -268,7 +273,7 @@ MadtUnknownClass (
   IN UNIT_TEST_CONTEXT  Context
   )
 {
-  APPLE_CPU                   Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU                   *Cpus;
   UINTN                       Count;
   UINT64                      UartBase;
   UINT32                      ChipId;
@@ -276,10 +281,11 @@ MadtUnknownClass (
   UINTN                       Index;
   UNIT_TEST_STATUS            Status;
 
-  Status = ReadMachine (&gM4, Cpus, &Count, &UartBase, &ChipId);
+  Status = ReadMachine (&gM4, &Cpus, &Count, &UartBase, &ChipId);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
   Cpus[0].Class = AppleCpuUnknown;
   UT_ASSERT_STATUS_EQUAL (MadtBuild (ChipId, CREATOR_REVISION, Cpus, Count, DISTRIBUTOR_BASE, REDISTRIBUTORS_BASE, mTable), RETURN_SUCCESS);
+  FreePool (Cpus);
   Gicc = (VOID *)(mTable + sizeof (EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER));
   for (Index = 0; Index < Count; Index++) {
     UT_ASSERT_EQUAL (Gicc[Index].ProcessorPowerEfficiencyClass, 0);
@@ -329,7 +335,7 @@ PpttOfCores (
   )
 {
   CONST PPTT_CASE                        *Case;
-  APPLE_CPU                              Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU                              *Cpus;
   UINTN                                  Count;
   UINT64                                 UartBase;
   UINT32                                 ChipId;
@@ -340,21 +346,22 @@ PpttOfCores (
   UINT32                                 Offsets[64];
   UINTN                                  Places;
   UINT32                                 Offset;
-  CHAR8                                  Text[1024];
+  CHAR8                                  Text[2048];
   UINTN                                  Used;
   UINTN                                  Index;
   UINTN                                  Resource;
   UNIT_TEST_STATUS                       Status;
 
   Case   = Context;
-  Status = ReadMachine (Case->Machine, Cpus, &Count, &UartBase, &ChipId);
+  Status = ReadMachine (Case->Machine, &Cpus, &Count, &UartBase, &ChipId);
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
   PpttBuild (ChipId, CREATOR_REVISION, Cpus, Count, mTable);
   Header = (VOID *)mTable;
+  UT_ASSERT_EQUAL (Header->Length, PpttSize (Cpus, Count));
+  FreePool (Cpus);
   UT_ASSERT_EQUAL (Header->Signature, EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE);
   UT_ASSERT_EQUAL (Header->Revision, 3);
   UT_ASSERT_EQUAL (Header->OemRevision, ChipId);
-  UT_ASSERT_EQUAL (Header->Length, PpttSize (Cpus, Count));
 
   for (Places = 0, Offset = sizeof (*Header); Offset < Header->Length; Offset += mTable[Offset + 1]) {
     UT_ASSERT_TRUE (Places < ARRAY_SIZE (Offsets));
@@ -457,7 +464,7 @@ DsdtIs (
   Size = DsdtSize (Cpus, CpuCount, Devices, DeviceCount);
   UT_ASSERT_EQUAL (Size, ExpectedSize);
   SetMem (mTable, Size + 1, 0xa5);
-  UT_ASSERT_STATUS_EQUAL (DsdtBuild (0x8132, CREATOR_REVISION, Cpus, CpuCount, Devices, DeviceCount, mTable), RETURN_SUCCESS);
+  DsdtBuild (0x8132, CREATOR_REVISION, Cpus, CpuCount, Devices, DeviceCount, mTable);
   UT_ASSERT_EQUAL (mTable[Size], 0xa5);
   UT_ASSERT_MEM_EQUAL (mTable, Expected, 9);
   UT_ASSERT_MEM_EQUAL (mTable + 10, Expected + 10, 18);
@@ -476,9 +483,10 @@ typedef struct {
 } CORES_CASE;
 
 /**
-  The DSDT of cores alone: for each a Device (CPU<n>) { Name (_HID, "ACPI0007")
-  Name (_UID, <n>) } in Scope (\_SB), n in 0-9 and A-Z. The scope with cores 2
-  and 3 is 63 bytes long, the most one length byte holds; one core more needs two.
+  The DSDT of cores alone: for each a Device (C<nnn>) { Name (_HID, "ACPI0007")
+  Name (_UID, <n>) } in Scope (\_SB), nnn the number n in three hexadecimal
+  digits. The scope with cores 2 and 3 is 63 bytes long, the most one length byte
+  holds; one core more needs two.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -488,7 +496,7 @@ DsdtOfCores (
   )
 {
   CONST CORES_CASE  *Case;
-  APPLE_CPU         Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU         Cpus[36];     // as many as the largest case has
   UINTN             Index;
 
   Case = Context;
@@ -843,10 +851,18 @@ STATIC CONST MADT_CASE  mMadtOfM1Ultra = {
   "0 0 0, 1 1 0, ",
   20
 };
+STATIC CONST MADT_CASE  mMadtOfM5Ultra = {
+  &gM5Ultra,
+  "12 10200 2, 13 10201 2, 14 10202 2, 15 10203 2, 16 10204 2, 17 10205 2, 18 41000 1, 19 41001 1, 20 41002 1, 21 41003 1, 22 41004 1, 23 41005 1, "
+  "24 41100 1, 25 41101 1, 26 41102 1, 27 41103 1, 28 41104 1, 29 41105 1, 30 11200 2, 31 11201 2, 32 11202 2, 33 11203 2, 34 11204 2, 35 11205 2, "
+  "0 40000 1, 1 40001 1, 2 40002 1, 3 40003 1, 4 40004 1, 5 40005 1, 6 40100 1, 7 40101 1, 8 40102 1, 9 40103 1, 10 40104 1, 11 40105 1, ",
+  36
+};
 
 //
-// The chip, the level 1 instruction and data caches; then each cluster: its
-// level 2 cache, its node, the leaf nodes of its cores
+// The chip; the private caches of the cores of two levels, level 1 instruction
+// and data; then each cluster: its shared cache, its node, the leaf nodes of its
+// cores. On the M4 this is the table run R120 checked.
 //
 #define PPTT_CHIP  "N1 ^-1 #0, C10 1 0 >-1, C10 0 0 >-1, "
 STATIC CONST PPTT_CASE  mPpttOfM4 = {
@@ -864,6 +880,23 @@ STATIC CONST PPTT_CASE  mPpttOfM1Ultra = {
   "C11 2 400000 >-1, N0 ^0 #0 19, NA ^20 #10 1 2, NA ^20 #11 1 2, "
   "C11 2 C00000 >-1, N0 ^0 #0 23, NA ^24 #12 1 2, NA ^24 #13 1 2, NA ^24 #14 1 2, NA ^24 #15 1 2, "
   "C11 2 C00000 >-1, N0 ^0 #0 29, NA ^30 #16 1 2, NA ^30 #17 1 2, NA ^30 #18 1 2, NA ^30 #19 1 2, "
+};
+//
+// The M5 Ultra: the private caches of the P cores, of three levels, after those
+// of the M cores: level 1 instruction and data, whose next level is the private
+// level 2; the clusters' shared caches are level 2 for the M cores, level 3 for
+// the P cores
+//
+STATIC CONST PPTT_CASE  mPpttOfM5Ultra = {
+  &gM5Ultra,
+  PPTT_CHIP
+  "C10 1 0 >5, C10 0 0 >5, C10 2 0 >-1, "
+  "C11 2 800000 >-1, N0 ^0 #0 6, NA ^7 #0 1 2, NA ^7 #1 1 2, NA ^7 #2 1 2, NA ^7 #3 1 2, NA ^7 #4 1 2, NA ^7 #5 1 2, "
+  "C11 2 800000 >-1, N0 ^0 #0 14, NA ^15 #6 1 2, NA ^15 #7 1 2, NA ^15 #8 1 2, NA ^15 #9 1 2, NA ^15 #10 1 2, NA ^15 #11 1 2, "
+  "C11 2 1000000 >-1, N0 ^0 #0 22, NA ^23 #12 3 4, NA ^23 #13 3 4, NA ^23 #14 3 4, NA ^23 #15 3 4, NA ^23 #16 3 4, NA ^23 #17 3 4, "
+  "C11 2 800000 >-1, N0 ^0 #0 30, NA ^31 #18 1 2, NA ^31 #19 1 2, NA ^31 #20 1 2, NA ^31 #21 1 2, NA ^31 #22 1 2, NA ^31 #23 1 2, "
+  "C11 2 800000 >-1, N0 ^0 #0 38, NA ^39 #24 1 2, NA ^39 #25 1 2, NA ^39 #26 1 2, NA ^39 #27 1 2, NA ^39 #28 1 2, NA ^39 #29 1 2, "
+  "C11 2 1000000 >-1, N0 ^0 #0 46, NA ^47 #30 3 4, NA ^47 #31 3 4, NA ^47 #32 3 4, NA ^47 #33 3 4, NA ^47 #34 3 4, NA ^47 #35 3 4, "
 };
 STATIC CONST PPTT_CASE  mPpttOfOther = {
   &gOther,
@@ -884,7 +917,7 @@ STATIC CONST UINT32      mCores23[]  = { 2, 3 };
 STATIC CONST UINT32      mCores012[] = { 0, 1, 2 };
 STATIC CONST CORES_CASE  mCores23Case   = { ARRAY_SIZE (mCores23), mCores23, mCores23Aml, sizeof (mCores23Aml) };
 STATIC CONST CORES_CASE  mCores012Case  = { ARRAY_SIZE (mCores012), mCores012, mCores012Aml, sizeof (mCores012Aml) };
-STATIC CONST CORES_CASE  mCores0To31Case = { 32, NULL, mCores0To31Aml, sizeof (mCores0To31Aml) };
+STATIC CONST CORES_CASE  mCores0To35Case = { 36, NULL, mCores0To35Aml, sizeof (mCores0To35Aml) };
 
 int
 main (
@@ -907,15 +940,17 @@ main (
   }
 
   CreateUnitTestSuite (&Madt, Framework, "MADT and DBG2", "AcpiTables.Madt", NULL, NULL);
-  AddTestCase (Madt, "M4 MacBook Pro: MADT, DBG2 and the DSDT of the cores are the static ones of 816ea14", "StaticTables", StaticTables, NULL, NULL, NULL);
+  AddTestCase (Madt, "M4 MacBook Pro: MADT and DBG2 of 816ea14, the DSDT of the cores as iasl makes it", "StaticTables", StaticTables, NULL, NULL, NULL);
   AddTestCase (Madt, "M4 MacBook Pro on one core: core 6, Redistributors for 0 to 6", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM4OneCore);
   AddTestCase (Madt, "Eight cores started on core 2: the boot core first, the numbers below it last", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfOther);
   AddTestCase (Madt, "M1 Ultra: twenty cores on two dies", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM1Ultra);
+  AddTestCase (Madt, "M5 Ultra: 36 cores on two dies, M cores and P cores", "MadtOfCores", MadtOfCores, NULL, NULL, (VOID *)&mMadtOfM5Ultra);
   AddTestCase (Madt, "A core of an unknown class: efficiency class 0 for all", "MadtUnknownClass", MadtUnknownClass, NULL, NULL, NULL);
 
   CreateUnitTestSuite (&Pptt, Framework, "PPTT", "AcpiTables.Pptt", NULL, NULL);
   AddTestCase (Pptt, "M4 MacBook Pro: six E cores, four P cores", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfM4);
   AddTestCase (Pptt, "M1 Ultra: six clusters on two dies", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfM1Ultra);
+  AddTestCase (Pptt, "M5 Ultra: P cores with a private level 2 and a shared level 3", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfM5Ultra);
   AddTestCase (Pptt, "No l2-cache-size: level 2 caches without a size", "PpttOfCores", PpttOfCores, NULL, NULL, (VOID *)&mPpttOfOther);
 
   CreateUnitTestSuite (&Aml, Framework, "AML", "AcpiTables.Aml", NULL, NULL);
@@ -927,7 +962,7 @@ main (
   CreateUnitTestSuite (&Dsdt, Framework, "DSDT", "AcpiTables.Dsdt", NULL, NULL);
   AddTestCase (Dsdt, "Cores 2 and 3, as iasl makes them", "DsdtOfCores", DsdtOfCores, NULL, NULL, (VOID *)&mCores23Case);
   AddTestCase (Dsdt, "Cores 0, 1 and 2, as iasl makes them", "DsdtOfCores", DsdtOfCores, NULL, NULL, (VOID *)&mCores012Case);
-  AddTestCase (Dsdt, "Cores 0 to 31, as iasl makes them", "DsdtOfCores", DsdtOfCores, NULL, NULL, (VOID *)&mCores0To31Case);
+  AddTestCase (Dsdt, "Cores 0 to 35, as iasl makes them", "DsdtOfCores", DsdtOfCores, NULL, NULL, (VOID *)&mCores0To35Case);
   AddTestCase (Dsdt, "Every kind of property, as iasl makes it", "PropertyKinds", PropertyKinds, NULL, NULL, NULL);
   AddTestCase (Dsdt, "M4 MacBook Pro: the nodes of the disk controller, MTP and SMC", "NodesOfM4", NodesOfM4, NULL, NULL, NULL);
   AddTestCase (Dsdt, "Without nvme-secure-bar: the NVMe window is entry 3", "AnsWithoutSecureBar", AnsWithoutSecureBar, NULL, NULL, NULL);

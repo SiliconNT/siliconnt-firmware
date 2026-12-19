@@ -251,7 +251,7 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
   UINTN Index = 0;
   ARM_MEMORY_REGION_DESCRIPTOR *VirtualMemoryTable;
   APPLE_BOOT_INFO *BootInfo = AppleGetBootInfo();
-  APPLE_CPU Cpus[APPLE_MAX_CPUS];
+  APPLE_CPU *Cpus;
   UINTN CpuCount;
   UINTN RedistributorCount = 0;
   UINTN CpuIndex;
@@ -265,7 +265,7 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
     return EFI_DEVICE_ERROR;
   }
 
-  Status = AppleGetCpus(BootInfo, Cpus, &CpuCount);
+  Status = AppleGetCpus(BootInfo, &Cpus, &CpuCount);
   if (RETURN_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "%a: cannot read the cores from /cpus in the device tree: %r\n", __FUNCTION__, Status));
     return EFI_DEVICE_ERROR;
@@ -276,6 +276,7 @@ EFI_STATUS BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemor
       RedistributorCount = Cpus[CpuIndex].Number + 1;
     }
   }
+  FreePool(Cpus);
 
   DEBUG((
     DEBUG_INFO,

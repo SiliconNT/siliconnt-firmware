@@ -11,6 +11,7 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UnitTestLib.h>
 
@@ -76,7 +77,7 @@ TreeIsValid (
 }
 
 /**
-  The cores of a machine: number, MPIDR, class, L2 cache size, boot core.
+  The cores of a machine: number, MPIDR, CLIDR, class, L2 cache size, boot core.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -86,28 +87,30 @@ Cpus (
   )
 {
   CONST MACHINE_TEXT  *Case;
-  APPLE_CPU           List[APPLE_MAX_CPUS];
+  APPLE_CPU           *List;
   UINTN               Count;
   UINTN               Index;
-  CHAR8               Text[1024];
+  CHAR8               Text[2048];
   UINTN               Used;
 
   Case = Context;
   BuildMachine (Case->Machine);
-  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), List, &Count), RETURN_SUCCESS);
+  UT_ASSERT_STATUS_EQUAL (AppleGetCpus (BuiltTree (), &List, &Count), RETURN_SUCCESS);
   for (Index = 0, Used = 0; Index < Count; Index++) {
     Used += AsciiSPrint (
               Text + Used,
               sizeof (Text) - Used,
-              "%u %lx %c %x%a ",
+              "%u %lx %x %c %x%a ",
               List[Index].Number,
               List[Index].Mpidr,
+              List[Index].Clidr,
               "EMP?"[List[Index].Class],
               List[Index].L2CacheSize,
               List[Index].Boot ? " boot" : ""
               );
   }
 
+  FreePool (List);
   UT_LOG_INFO ("%a\n", Text);
   UT_ASSERT_EQUAL (AsciiStrCmp (Text, Case->Expected), 0);
   return UNIT_TEST_PASSED;
@@ -492,19 +495,28 @@ Device (
 
 STATIC CONST MACHINE_TEXT  mCpusOfM4Text = {
   &gM4,
-  "0 0 E 400000 1 1 E 400000 2 2 E 400000 3 3 E 400000 4 4 E 400000 5 5 E 400000 "
-  "6 10100 P 1000000 boot 7 10101 P 1000000 8 10102 P 1000000 9 10103 P 1000000 "
+  "0 0 80000023 E 400000 1 1 80000023 E 400000 2 2 80000023 E 400000 3 3 80000023 E 400000 4 4 80000023 E 400000 5 5 80000023 E 400000 "
+  "6 10100 80000023 P 1000000 boot 7 10101 80000023 P 1000000 8 10102 80000023 P 1000000 9 10103 80000023 P 1000000 "
 };
-STATIC CONST MACHINE_TEXT  mCpusOfM4OneCoreText = { &gM4OneCore, "6 10100 P 1000000 boot " };
+STATIC CONST MACHINE_TEXT  mCpusOfM4OneCoreText = { &gM4OneCore, "6 10100 80000023 P 1000000 boot " };
 STATIC CONST MACHINE_TEXT  mCpusOfOtherText     = {
-  &gOther, "0 0 E 0 1 1 E 0 2 10100 P 0 boot 3 10101 P 0 4 10102 P 0 5 10200 P 0 6 10201 P 0 7 10202 P 0 "
+  &gOther, "0 0 80000023 E 0 1 1 80000023 E 0 2 10100 80000023 P 0 boot 3 10101 80000023 P 0 4 10102 80000023 P 0 5 10200 80000023 P 0 6 10201 80000023 P 0 7 10202 80000023 P 0 "
 };
 STATIC CONST MACHINE_TEXT  mCpusOfM1UltraText = {
   &gM1Ultra,
-  "0 0 E 400000 1 1 E 400000 2 10100 P C00000 boot 3 10101 P C00000 4 10102 P C00000 5 10103 P C00000 "
-  "6 10200 P C00000 7 10201 P C00000 8 10202 P C00000 9 10203 P C00000 "
-  "10 800 E 400000 11 801 E 400000 12 10900 P C00000 13 10901 P C00000 14 10902 P C00000 15 10903 P C00000 "
-  "16 10A00 P C00000 17 10A01 P C00000 18 10A02 P C00000 19 10A03 P C00000 "
+  "0 0 80000023 E 400000 1 1 80000023 E 400000 2 10100 80000023 P C00000 boot 3 10101 80000023 P C00000 4 10102 80000023 P C00000 5 10103 80000023 P C00000 "
+  "6 10200 80000023 P C00000 7 10201 80000023 P C00000 8 10202 80000023 P C00000 9 10203 80000023 P C00000 "
+  "10 800 80000023 E 400000 11 801 80000023 E 400000 12 10900 80000023 P C00000 13 10901 80000023 P C00000 14 10902 80000023 P C00000 15 10903 80000023 P C00000 "
+  "16 10A00 80000023 P C00000 17 10A01 80000023 P C00000 18 10A02 80000023 P C00000 19 10A03 80000023 P C00000 "
+};
+STATIC CONST MACHINE_TEXT  mCpusOfM5UltraText = {
+  &gM5Ultra,
+  "0 40000 80000023 M 800000 1 40001 80000023 M 800000 2 40002 80000023 M 800000 3 40003 80000023 M 800000 4 40004 80000023 M 800000 5 40005 80000023 M 800000 "
+  "6 40100 80000023 M 800000 7 40101 80000023 M 800000 8 40102 80000023 M 800000 9 40103 80000023 M 800000 10 40104 80000023 M 800000 11 40105 80000023 M 800000 "
+  "12 10200 80000123 P 1000000 boot 13 10201 80000123 P 1000000 14 10202 80000123 P 1000000 15 10203 80000123 P 1000000 16 10204 80000123 P 1000000 17 10205 80000123 P 1000000 "
+  "18 41000 80000023 M 800000 19 41001 80000023 M 800000 20 41002 80000023 M 800000 21 41003 80000023 M 800000 22 41004 80000023 M 800000 23 41005 80000023 M 800000 "
+  "24 41100 80000023 M 800000 25 41101 80000023 M 800000 26 41102 80000023 M 800000 27 41103 80000023 M 800000 28 41104 80000023 M 800000 29 41105 80000023 M 800000 "
+  "30 11200 80000123 P 1000000 31 11201 80000123 P 1000000 32 11202 80000123 P 1000000 33 11203 80000123 P 1000000 34 11204 80000123 P 1000000 35 11205 80000123 P 1000000 "
 };
 
 //
@@ -572,6 +584,7 @@ main (
   AddTestCase (Machine, "M4 MacBook Pro with core 6 alone", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM4OneCoreText);
   AddTestCase (Machine, "Eight cores, two performance clusters, boot core 2", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfOtherText);
   AddTestCase (Machine, "M1 Ultra: twenty cores on two dies", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM1UltraText);
+  AddTestCase (Machine, "M5 Ultra: 36 cores on two dies, P cores with three levels of cache", "Cpus", Cpus, NULL, NULL, (VOID *)&mCpusOfM5UltraText);
   AddTestCase (Machine, "M4 MacBook Pro: serial port, device registers, chip", "M4Machine", M4Machine, NULL, NULL, NULL);
   AddTestCase (Machine, "Serial port in the second range; ranges in any order", "OtherMachine", OtherMachine, NULL, NULL, NULL);
   AddTestCase (Machine, "The name of uart0 cleared: no serial port", "UartNameCleared", UartNameCleared, NULL, NULL, NULL);

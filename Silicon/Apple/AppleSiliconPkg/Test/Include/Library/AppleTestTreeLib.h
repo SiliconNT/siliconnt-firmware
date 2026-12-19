@@ -8,7 +8,7 @@
   /device-tree              #address-cells 2, #size-cells 2, RootProperties
     /chosen                 chip-id, ChosenProperties
       /memory-map           AICToGIC, with a table of interrupt numbers;
-                            CoreMPIDR, with a table of the cores' MPIDRs
+                            CoreMPIDR, with the table of the cores
       ...                   ChosenNodes
     /cpus                   #address-cells 1, #size-cells 0
       /cpu<n> ...           cluster-type, cpu-id, state, device_type, reg,
@@ -35,7 +35,8 @@
 typedef struct {
   UINT32         Number;          // "cpu-id"
   UINT32         Reg;
-  UINT32         Mpidr;           // in the table of MPIDRs, at Number
+  UINT32         Mpidr;           // in the table of the cores, at Number
+  UINT32         Clidr;           // in the same entry
   CONST CHAR8    *Class;          // "cluster-type"
   UINT32         L2CacheSize;     // "l2-cache-size"; 0: none
   CONST CHAR8    *State;
@@ -95,8 +96,8 @@ typedef struct {
 
 ///
 /// Guest memory: two pages, the table of interrupt numbers, then the table of the
-/// cores' MPIDRs, as the loader puts them there. The table of MPIDRs has an entry
-/// for each number up to the highest of the cores, 0 for a number no core has.
+/// cores, as the loader puts them there. The table of the cores has an entry for
+/// each number up to the highest of the cores, 0 for a number no core has.
 ///
 #define TEST_CORE_MPIDR_PAGE  1
 extern UINT8  gTestGuestMemory[2 * EFI_PAGE_SIZE];
@@ -127,9 +128,18 @@ BuiltTree (
 // of interrupt numbers; the same with core 6 alone; the serial port and the power
 // manager, with two of its "devices", 48 bytes each, the disk controller's at
 // M4_PMGR_ANS_DEVICE, and its performance domains. And a made-up machine of
-// another shape. The cores of the M1 Ultra, two dies (UltraTree.c).
+// another shape. The cores of the M1 Ultra and of the M5 Ultra, two dies each
+// (UltraTree.c).
 //
 #define M4_PMGR_ANS_DEVICE  0
+
+//
+// CLIDR_EL1 of every core of the M4, bits 0-31, as they read it in run R120
+// (SiliconNT docs/findings/0238, conclusion 18): separate level 1 instruction and
+// data caches, a unified level 2 cache, no level 3. The other machines' cores of
+// two levels have it too: no reading of theirs was at hand.
+//
+#define M4_CLIDR  0x80000023
 
 extern CONST TEST_MACHINE   gM4;
 extern CONST TEST_MACHINE   gM4OneCore;
@@ -138,5 +148,6 @@ extern CONST TEST_PROPERTY  gTreePmgr[7];
 extern CONST UINT8          gPmgrDevicesOfM4[2 * 48];
 extern CONST TEST_MACHINE   gOther;
 extern CONST TEST_MACHINE   gM1Ultra;
+extern CONST TEST_MACHINE   gM5Ultra;
 
 #endif // APPLE_TEST_TREE_LIB_H_

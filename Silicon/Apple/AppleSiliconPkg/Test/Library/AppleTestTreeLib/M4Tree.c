@@ -20,11 +20,11 @@
 // with 16 MiB, started on core 6
 //
 STATIC CONST TEST_CPU mCpusOfM4[] = {
-  { 0, 0x000, 0x00000, "E", 0x400000,  "waiting" }, { 1, 0x001, 0x00001, "E", 0x400000,  "waiting" },
-  { 2, 0x002, 0x00002, "E", 0x400000,  "waiting" }, { 3, 0x003, 0x00003, "E", 0x400000,  "waiting" },
-  { 4, 0x004, 0x00004, "E", 0x400000,  "waiting" }, { 5, 0x005, 0x00005, "E", 0x400000,  "waiting" },
-  { 6, 0x100, 0x10100, "P", 0x1000000, "running" }, { 7, 0x101, 0x10101, "P", 0x1000000, "waiting" },
-  { 8, 0x102, 0x10102, "P", 0x1000000, "waiting" }, { 9, 0x103, 0x10103, "P", 0x1000000, "waiting" },
+  { 0, 0x000, 0x00000, M4_CLIDR, "E", 0x400000,  "waiting" }, { 1, 0x001, 0x00001, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 2, 0x002, 0x00002, M4_CLIDR, "E", 0x400000,  "waiting" }, { 3, 0x003, 0x00003, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 4, 0x004, 0x00004, M4_CLIDR, "E", 0x400000,  "waiting" }, { 5, 0x005, 0x00005, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 6, 0x100, 0x10100, M4_CLIDR, "P", 0x1000000, "running" }, { 7, 0x101, 0x10101, M4_CLIDR, "P", 0x1000000, "waiting" },
+  { 8, 0x102, 0x10102, M4_CLIDR, "P", 0x1000000, "waiting" }, { 9, 0x103, 0x10103, M4_CLIDR, "P", 0x1000000, "waiting" },
 };
 
 STATIC CONST UINT64 mRangesOfM4[][3] = {
@@ -274,10 +274,10 @@ CONST TEST_MACHINE gM4OneCore = {
 // PCPU1, the fastest step in the last, and one of SOC that is faster still.
 //
 STATIC CONST TEST_CPU mCpusOfOther[] = {
-  { 0, 0x000, 0x00000, "E", 0, "waiting" }, { 1, 0x001, 0x00001, "E", 0, "waiting" },
-  { 2, 0x100, 0x10100, "P", 0, "running" }, { 3, 0x101, 0x10101, "P", 0, "waiting" },
-  { 4, 0x102, 0x10102, "P", 0, "waiting" }, { 5, 0x200, 0x10200, "P", 0, "waiting" },
-  { 6, 0x201, 0x10201, "P", 0, "waiting" }, { 7, 0x202, 0x10202, "P", 0, "waiting" },
+  { 0, 0x000, 0x00000, M4_CLIDR, "E", 0, "waiting" }, { 1, 0x001, 0x00001, M4_CLIDR, "E", 0, "waiting" },
+  { 2, 0x100, 0x10100, M4_CLIDR, "P", 0, "running" }, { 3, 0x101, 0x10101, M4_CLIDR, "P", 0, "waiting" },
+  { 4, 0x102, 0x10102, M4_CLIDR, "P", 0, "waiting" }, { 5, 0x200, 0x10200, M4_CLIDR, "P", 0, "waiting" },
+  { 6, 0x201, 0x10201, M4_CLIDR, "P", 0, "waiting" }, { 7, 0x202, 0x10202, M4_CLIDR, "P", 0, "waiting" },
 };
 
 STATIC CONST UINT64 mRangesOfOther[][3] = {

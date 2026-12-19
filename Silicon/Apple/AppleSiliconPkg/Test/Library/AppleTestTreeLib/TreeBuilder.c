@@ -216,7 +216,7 @@ BuildMachine (
   )
 {
   UINT32           *Table;
-  UINT32           *Mpidrs;
+  UINT32           *Cores;
   UINT64           AicEntry[2];
   UINT64           MpidrEntry[2];
   TEST_PROPERTY    MemoryMap[2];
@@ -237,15 +237,16 @@ BuildMachine (
     MemoryMap[MemoryMapCount++] = (TEST_PROPERTY){ "AICToGIC", AicEntry, sizeof (AicEntry) };
   }
 
-  Mpidrs    = (UINT32 *)(gTestGuestMemory + TEST_CORE_MPIDR_PAGE * EFI_PAGE_SIZE);
-  Mpidrs[0] = APPLE_CORE_MPIDR_VERSION;
+  Cores    = (UINT32 *)(gTestGuestMemory + TEST_CORE_MPIDR_PAGE * EFI_PAGE_SIZE);
+  Cores[0] = APPLE_CORE_MPIDR_VERSION;
   for (Index = 0; Index < Machine->CpuCount; Index++) {
-    Mpidrs[2 + Machine->Cpus[Index].Number] = Machine->Cpus[Index].Mpidr;
-    Mpidrs[1]                               = MAX (Mpidrs[1], Machine->Cpus[Index].Number + 1);
+    Cores[2 + 2 * Machine->Cpus[Index].Number] = Machine->Cpus[Index].Mpidr;
+    Cores[3 + 2 * Machine->Cpus[Index].Number] = Machine->Cpus[Index].Clidr;
+    Cores[1]                                   = MAX (Cores[1], Machine->Cpus[Index].Number + 1);
   }
 
-  MpidrEntry[0]               = (UINT64)(UINTN)Mpidrs;
-  MpidrEntry[1]               = 8 + 4 * (UINT64)Mpidrs[1];
+  MpidrEntry[0]               = (UINT64)(UINTN)Cores;
+  MpidrEntry[1]               = 8 + 8 * (UINT64)Cores[1];
   MemoryMap[MemoryMapCount++] = (TEST_PROPERTY){ "CoreMPIDR", MpidrEntry, sizeof (MpidrEntry) };
   MemoryMapNode[0]            = (TEST_NODE){ 0, "memory-map", MemoryMap, MemoryMapCount };
 

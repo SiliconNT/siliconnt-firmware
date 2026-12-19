@@ -19,8 +19,10 @@
       0x1000, a non-empty zero-terminated namespace string. The DSDT does not
       describe this port, so the string is ".".
     - DSDT: the processors and the devices Windows drivers drive:
-      docs/design/firmware.md. What the nodes of the devices hold and why: AnsNode.h,
-      CoprocessorNode.h.
+      docs/design/firmware.md. The names of the processors are those of Project
+      Mu's DynamicTablesPkg (microsoft/mu_silicon_arm_tiano bd78503,
+      SsdtCpuTopologyGenerator.c, WriteAslName ()). What the nodes of the devices
+      hold and why: AnsNode.h, CoprocessorNode.h.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent OR MIT
 **/
@@ -105,21 +107,19 @@ MadtBuild (
   EFI_ACPI_6_4_GIC_STRUCTURE                           *Gicc;
   EFI_ACPI_6_4_GIC_DISTRIBUTOR_STRUCTURE               *Gicd;
   EFI_ACPI_6_4_GICR_STRUCTURE                          *Gicr;
-  UINTN                                                Order[APPLE_MAX_CPUS];
+  EFI_ACPI_6_4_GIC_STRUCTURE                           Swap;
   UINTN                                                BootCores = 0;
   UINT32                                               BootNumber = 0;
   UINTN                                                RedistributorCount = 0;
   BOOLEAN                                              AllClassesKnown    = TRUE;
   UINTN                                                Index;
   UINTN                                                Other;
-  UINTN                                                Swap;
 
-  if ((CpuCount == 0) || (CpuCount > APPLE_MAX_CPUS)) {
+  if (CpuCount == 0) {
     return RETURN_INVALID_PARAMETER;
   }
 
   for (Index = 0; Index < CpuCount; Index++) {
-    Order[Index] = Index;
     if (Cpus[Index].Boot) {
       BootCores++;
       BootNumber = Cpus[Index].Number;
@@ -136,20 +136,6 @@ MadtBuild (
 
   if (BootCores != 1) {
     return RETURN_INVALID_PARAMETER;
-  }
-
-  //
-  // Sort by "how far above the boot core is the number", in unsigned arithmetic:
-  // the boot core is 0 away, the numbers below it come after the numbers above it.
-  //
-  for (Index = 0; Index + 1 < CpuCount; Index++) {
-    for (Other = Index + 1; Other < CpuCount; Other++) {
-      if ((UINT32)(Cpus[Order[Other]].Number - BootNumber) < (UINT32)(Cpus[Order[Index]].Number - BootNumber)) {
-        Swap         = Order[Index];
-        Order[Index] = Order[Other];
-        Order[Other] = Swap;
-      }
-    }
   }
 
   ZeroMem (Table, MadtSize (CpuCount));
@@ -169,7 +155,7 @@ MadtBuild (
 
   Gicc = (VOID *)(Header + 1);
   for (Index = 0; Index < CpuCount; Index++) {
-    CONST APPLE_CPU             *Cpu = &Cpus[Order[Index]];
+    CONST APPLE_CPU             *Cpu = &Cpus[Index];
     EFI_ACPI_6_4_GIC_STRUCTURE  Entry = EFI_ACPI_6_3_GICC_STRUCTURE_INIT (
                                           Cpu->Number,
                                           Cpu->Number,
@@ -186,6 +172,20 @@ MadtBuild (
                                           );
 
     CopyMem (&Gicc[Index], &Entry, sizeof (Entry));
+  }
+
+  //
+  // Sort by "how far above the boot core is the number", in unsigned arithmetic:
+  // the boot core is 0 away, the numbers below it come after the numbers above it.
+  //
+  for (Index = 0; Index + 1 < CpuCount; Index++) {
+    for (Other = Index + 1; Other < CpuCount; Other++) {
+      if ((UINT32)(Gicc[Other].AcpiProcessorUid - BootNumber) < (UINT32)(Gicc[Index].AcpiProcessorUid - BootNumber)) {
+        CopyMem (&Swap, &Gicc[Index], sizeof (Swap));
+        CopyMem (&Gicc[Index], &Gicc[Other], sizeof (Swap));
+        CopyMem (&Gicc[Other], &Swap, sizeof (Swap));
+      }
+    }
   }
 
   Gicd = (VOID *)&Gicc[CpuCount];
@@ -295,7 +295,7 @@ Dbg2Build (
 //
 //   DefinitionBlock ("", "DSDT", 2, ...) {
 //     Scope (\_SB) {
-//       Device (CPU0) { Name (_HID, "ACPI0007") Name (_UID, 0) }
+//       Device (C000) { Name (_HID, "ACPI0007") Name (_UID, 0) }
 //       ...
 //       Device (<name>) {                         for each device
 //         Name (_HID, "<hardware ID>")
@@ -331,11 +331,6 @@ Dbg2Build (
 //
 
 #define DSDT_REVISION  2    // 64-bit integers
-
-STATIC CONST CHAR8  mCpuNameSuffix[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-// A core number is below this: there is a character of the name for it
-#define CPU_NUMBER_LIMIT  (sizeof (mCpuNameSuffix) - 1)
 
 //
 // The Device Properties UUID, daffd814-6eba-4d8c-8a91-bc9bbf4aa301, in the byte
@@ -574,8 +569,9 @@ PutProcessor (
   IN     UINT32      Number
   )
 {
-  CHAR8  Name[4] = { 'C', 'P', 'U', mCpuNameSuffix[Number] };
-  UINTN  Start   = BeginDevice (Writer, Name);
+  STATIC CONST CHAR8  Digits[] = "0123456789ABCDEF";
+  CHAR8               Name[4]  = { 'C', Digits[(Number >> 8) & 0xF], Digits[(Number >> 4) & 0xF], Digits[Number & 0xF] };
+  UINTN               Start    = BeginDevice (Writer, Name);
 
   AmlPutName (Writer, "_HID");
   AmlPutString (Writer, "ACPI0007");
@@ -584,7 +580,7 @@ PutProcessor (
   AmlEnd (Writer, Start);
 }
 
-// Everything after the table header. The core numbers are below CPU_NUMBER_LIMIT.
+// Everything after the table header
 STATIC
 VOID
 PutDsdtBody (
@@ -613,24 +609,6 @@ PutDsdtBody (
   AmlEnd (Writer, Start);
 }
 
-STATIC
-BOOLEAN
-DescribableMachine (
-  IN CONST APPLE_CPU  *Cpus,
-  IN UINTN            CpuCount
-  )
-{
-  UINTN  Index;
-
-  for (Index = 0; Index < CpuCount; Index++) {
-    if (Cpus[Index].Number >= CPU_NUMBER_LIMIT) {
-      return FALSE;
-    }
-  }
-
-  return TRUE;
-}
-
 UINTN
 DsdtSize (
   IN CONST APPLE_CPU    *Cpus,
@@ -641,15 +619,11 @@ DsdtSize (
 {
   AML_WRITER  Writer = { NULL, 0 };
 
-  if (!DescribableMachine (Cpus, CpuCount)) {
-    return 0;
-  }
-
   PutDsdtBody (&Writer, Cpus, CpuCount, Devices, DeviceCount);
   return sizeof (EFI_ACPI_DESCRIPTION_HEADER) + Writer.Used;
 }
 
-RETURN_STATUS
+VOID
 DsdtBuild (
   IN  UINT32             OemRevision,
   IN  UINT32             CreatorRevision,
@@ -662,10 +636,6 @@ DsdtBuild (
 {
   AML_WRITER  Writer = { (UINT8 *)Table + sizeof (EFI_ACPI_DESCRIPTION_HEADER), 0 };
 
-  if (!DescribableMachine (Cpus, CpuCount)) {
-    return RETURN_INVALID_PARAMETER;
-  }
-
   PutDsdtBody (&Writer, Cpus, CpuCount, Devices, DeviceCount);
   FillHeader (
     Table,
@@ -676,5 +646,4 @@ DsdtBuild (
     OemRevision,
     CreatorRevision
     );
-  return RETURN_SUCCESS;
 }

@@ -19,19 +19,21 @@ controller. What it expects from the EL2 layer:
 | WFI | trapped by the EL2 layer |
 | Serial port | the one m1n1 emulates, at the address of `/arm-io/uart0` in the device tree. A tree without that node (m1n1 without a host) means no serial port: the firmware writes to none and installs no DBG2 |
 | Entry | start of the image, `x0` = address of the Apple boot arguments |
+| The table of the cores | written into guest memory after the EL2 layer has started every core: version 2, the count n (the highest `cpu-id` plus 1), then n entries of two 32-bit values, the one at k bits 0-23 of `MPIDR_EL1` and bits 0-31 of `CLIDR_EL1` of the core whose `cpu-id` is k, both 0 when no core has that number. The item `CoreMPIDR` of `/chosen/memory-map` gives its address and size. Without it, or of another version, the firmware stops |
 
 What differs between machines is read from the Apple device tree at boot, not built in:
 
 | What | From |
 |---|---|
-| The cores: number, MPIDR, efficiency or performance, which one is the boot core | `/cpus` |
+| The cores: number, class (E, M or P), level 2 cache size, which one is the boot core | `/cpus` |
+| The cores' MPIDRs and their levels of cache | the table of the cores, above |
 | Address of the serial port | `/arm-io/uart0` |
 | Range of the device registers | `ranges` of `/arm-io` |
 | Number of the chip (the OEM revision of the ACPI tables) | `chip-id` of `/chosen` |
 | The devices the DSDT describes | `/arm-io/ans` and `/arm-io/sart-ans`, the internal disk; `/arm-io/mtp`, `/arm-io/dart-mtp` and `/arm-io/dockchannel-mtp`, the keyboard and the trackpad; `/arm-io/smc` |
 | Memory, framebuffer | the boot arguments |
 
-MADT, DSDT and, with a serial port, DBG2 are built from these at boot; GTDT and FADT are the same everywhere.
+MADT, PPTT, DSDT and, with a serial port, DBG2 are built from these at boot; GTDT and FADT are the same everywhere. There is no limit on the number of cores. The PPTT gives each core the levels of cache its `CLIDR_EL1` reports: the last level shared by its cluster, the levels below private.
 
 The design is in the SiliconNT repository, in `docs/design/`; the evidence behind
 each of these is in `docs/findings/`.

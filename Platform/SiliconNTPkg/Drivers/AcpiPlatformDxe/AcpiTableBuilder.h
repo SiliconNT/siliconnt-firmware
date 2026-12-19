@@ -1,5 +1,6 @@
 /** @file
-  Builds the ACPI tables whose contents depend on the machine: MADT, DBG2 and DSDT.
+  Builds the ACPI tables whose contents depend on the machine: MADT, PPTT, DBG2
+  and DSDT.
 
   Nothing here calls a firmware service: each function turns its arguments into
   the bytes of one table, in a buffer of the caller. Test/AcpiTablesHostTest
@@ -20,6 +21,24 @@
 #include <IndustryStandard/Acpi64.h>
 #include <Library/AppleDTLib.h>
 
+// The OEM ID of the tables, except the DSDT
+extern CONST UINT8  gAcpiOemId[6];
+
+/**
+  The header of a table of Length bytes, with the OEM table ID and the creator ID
+  all tables have.
+**/
+VOID
+FillHeader (
+  OUT EFI_ACPI_DESCRIPTION_HEADER  *Header,
+  IN  UINT32                       Signature,
+  IN  UINTN                        Length,
+  IN  UINT8                        Revision,
+  IN  CONST UINT8                  *OemId,
+  IN  UINT32                       OemRevision,
+  IN  UINT32                       CreatorRevision
+  );
+
 /**
   Multiple APIC Description Table: one GICC structure per core, the Distributor,
   one Redistributor discovery range, which reaches from RedistributorsBase to the
@@ -29,9 +48,14 @@
   and wrapping around: ACPI wants the boot core first. The ACPI processor UID of a
   core is its number.
 
+  The efficiency class is 0 for E cores, 1 for M cores and 2 for P cores. If any
+  core is of a class the firmware does not know, all cores get 0: there is no
+  telling where that class belongs, and with one value for all Windows treats
+  the cores as of one kind.
+
   @retval RETURN_SUCCESS            Table holds MadtSize (CpuCount) bytes.
-  @retval RETURN_INVALID_PARAMETER  There are no cores, more than APPLE_MAX_CPUS,
-                                    or not exactly one of them is the boot core.
+  @retval RETURN_INVALID_PARAMETER  There are no cores, or not exactly one of them
+                                    is the boot core.
 **/
 UINTN
 MadtSize (
@@ -47,6 +71,42 @@ MadtBuild (
   IN  UINT64                     DistributorBase,
   IN  UINT64                     RedistributorsBase,
   OUT VOID                       *Table
+  );
+
+/**
+  Processor Properties Topology Table, revision 3 (Pptt.c): a node for the chip,
+  which is the one physical package; under it a node for each cluster, with the
+  cache the cluster shares; under each cluster a leaf node for each of its cores.
+
+  The cores of a cluster are those whose MPIDRs have the same Aff1. Aff1 holds the
+  number of the die as well, so the clusters of different dies differ; there is no
+  node for a die. The ACPI processor ID of a leaf node is the number of the core,
+  as in the MADT.
+
+  The levels of cache of a core are those its CLIDR_EL1 reports. The last level is
+  the one its cluster shares: a unified cache on the cluster node, with the
+  L2CacheSize of the first core of the cluster when that is not 0. The levels
+  below are the core's own: a chain from the leaf node, level 1 first, each cache
+  instruction, data or unified as CLIDR_EL1 says, the last private level's next
+  level 0. Cores with the same CLIDR_EL1 share one set of private caches. A cache
+  gives only its type, and the shared one its size; Windows reads the rest from
+  CCSIDR_EL1.
+
+  Cpus are the cores MadtBuild () takes.
+**/
+UINTN
+PpttSize (
+  IN CONST APPLE_CPU  *Cpus,
+  IN UINTN            CpuCount
+  );
+
+VOID
+PpttBuild (
+  IN  UINT32           OemRevision,
+  IN  UINT32           CreatorRevision,
+  IN  CONST APPLE_CPU  *Cpus,
+  IN  UINTN            CpuCount,
+  OUT VOID             *Table
   );
 
 /**
@@ -133,12 +193,9 @@ typedef struct {
 /**
   Differentiated System Description Table: a processor device for each core, in
   the order of Cpus, then the devices, in the order of Devices. The _UID of a
-  processor device is the number of the core; its name is "CPU" and one character
-  for the number, 0-9 then A-Z.
-
-  @retval RETURN_SUCCESS            Table holds DsdtSize () bytes.
-  @retval RETURN_INVALID_PARAMETER  A core number is 36 or above: there is no
-                                    name for it. DsdtSize () is 0 then.
+  processor device is the number of the core; its name is "C" and the number in
+  three hexadecimal digits, as Project Mu's DynamicTablesPkg names them: core 0
+  is C000.
 **/
 UINTN
 DsdtSize (
@@ -148,7 +205,7 @@ DsdtSize (
   IN UINTN              DeviceCount
   );
 
-RETURN_STATUS
+VOID
 DsdtBuild (
   IN  UINT32             OemRevision,
   IN  UINT32             CreatorRevision,

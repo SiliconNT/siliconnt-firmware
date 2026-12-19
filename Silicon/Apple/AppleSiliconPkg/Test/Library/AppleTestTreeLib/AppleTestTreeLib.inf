@@ -19,6 +19,7 @@
 [Sources]
   M4Tree.c
   TreeBuilder.c
+  UltraTree.c
 
 [Packages]
   MdePkg/MdePkg.dec

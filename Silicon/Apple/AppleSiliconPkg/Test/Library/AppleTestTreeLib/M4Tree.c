@@ -6,7 +6,9 @@
  iBoot handed over in SiliconNT's run R46 (SiliconNT docs/findings/0086, 0095);
  what the SMBIOS tables say from the tree macOS showed in run R108 (SiliconNT
  docs/findings/0223), with made-up serial numbers and ECID, as the real ones name
- the one machine. Addresses in "reg" are addresses on the bus.
+ the one machine; "l2-cache-size" from the tree of run R111. Addresses in "reg"
+ are addresses on the bus. The MPIDRs are those the ten cores read in run R50
+ (SiliconNT docs/lab/R50-all-cores-probe-plan/judge-1.txt, line 3), bits 0-23.
 
  SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -14,13 +16,15 @@
 #include <Library/AppleTestTreeLib.h>
 
 //
-// Ten cores, 0-5 efficiency cores, 6-9 performance cores, started on core 6
+// Ten cores, 0-5 efficiency cores with 4 MiB of L2 cache, 6-9 performance cores
+// with 16 MiB, started on core 6
 //
 STATIC CONST TEST_CPU mCpusOfM4[] = {
-  { 0, 0x000, "E", "waiting" }, { 1, 0x001, "E", "waiting" }, { 2, 0x002, "E", "waiting" },
-  { 3, 0x003, "E", "waiting" }, { 4, 0x004, "E", "waiting" }, { 5, 0x005, "E", "waiting" },
-  { 6, 0x100, "P", "running" }, { 7, 0x101, "P", "waiting" }, { 8, 0x102, "P", "waiting" },
-  { 9, 0x103, "P", "waiting" },
+  { 0, 0x000, 0x00000, M4_CLIDR, "E", 0x400000,  "waiting" }, { 1, 0x001, 0x00001, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 2, 0x002, 0x00002, M4_CLIDR, "E", 0x400000,  "waiting" }, { 3, 0x003, 0x00003, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 4, 0x004, 0x00004, M4_CLIDR, "E", 0x400000,  "waiting" }, { 5, 0x005, 0x00005, M4_CLIDR, "E", 0x400000,  "waiting" },
+  { 6, 0x100, 0x10100, M4_CLIDR, "P", 0x1000000, "running" }, { 7, 0x101, 0x10101, M4_CLIDR, "P", 0x1000000, "waiting" },
+  { 8, 0x102, 0x10102, M4_CLIDR, "P", 0x1000000, "waiting" }, { 9, 0x103, 0x10103, M4_CLIDR, "P", 0x1000000, "waiting" },
 };
 
 STATIC CONST UINT64 mRangesOfM4[][3] = {
@@ -263,14 +267,17 @@ CONST TEST_MACHINE gM4OneCore = {
 
 //
 // A made-up machine with another shape: eight cores, two efficiency cores and two
-// clusters of three performance cores, started on core 2; its "ranges" are not in
-// the order of their addresses, one is empty, and the serial port is in the second.
+// clusters of three performance cores, started on core 2, none with
+// "l2-cache-size"; its "ranges" are not in the order of their addresses, one is
+// empty, and the serial port is in the second.
 // The power manager has a performance domain for each cluster, ECPU0, PCPU0 and
 // PCPU1, the fastest step in the last, and one of SOC that is faster still.
 //
 STATIC CONST TEST_CPU mCpusOfOther[] = {
-  { 0, 0x000, "E", "waiting" }, { 1, 0x001, "E", "waiting" }, { 2, 0x100, "P", "running" }, { 3, 0x101, "P", "waiting" },
-  { 4, 0x102, "P", "waiting" }, { 5, 0x200, "P", "waiting" }, { 6, 0x201, "P", "waiting" }, { 7, 0x202, "P", "waiting" },
+  { 0, 0x000, 0x00000, M4_CLIDR, "E", 0, "waiting" }, { 1, 0x001, 0x00001, M4_CLIDR, "E", 0, "waiting" },
+  { 2, 0x100, 0x10100, M4_CLIDR, "P", 0, "running" }, { 3, 0x101, 0x10101, M4_CLIDR, "P", 0, "waiting" },
+  { 4, 0x102, 0x10102, M4_CLIDR, "P", 0, "waiting" }, { 5, 0x200, 0x10200, M4_CLIDR, "P", 0, "waiting" },
+  { 6, 0x201, 0x10201, M4_CLIDR, "P", 0, "waiting" }, { 7, 0x202, 0x10202, M4_CLIDR, "P", 0, "waiting" },
 };
 
 STATIC CONST UINT64 mRangesOfOther[][3] = {

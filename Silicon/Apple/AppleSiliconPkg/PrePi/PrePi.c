@@ -131,6 +131,25 @@ STATIC VOID ReserveAicToGic(IN CONST APPLE_BOOT_INFO *Info)
 }
 
 //
+// SiliconNT: the table of the cores' MPIDRs the loader made at this boot
+// (AppleDTLib.h, AppleGetCoreMpidr). MemoryPeim() has already read the cores
+// through AppleGetCpus(), and the entry code has stopped there if the table
+// could not be used. Its memory stays where the loader put it, as boot services
+// data like the device tree: nothing needs it once Windows runs.
+//
+STATIC VOID ReserveCoreMpidr(IN CONST APPLE_BOOT_INFO *Info)
+{
+    APPLE_CORE_MPIDR Table;
+    RETURN_STATUS    Status;
+
+    Status = AppleGetCoreMpidr(Info, &Table);
+    ASSERT_RETURN_ERROR(Status);
+
+    ReserveLoaderRange(Table.Base, Table.Size, EfiBootServicesData);
+    DEBUG((EFI_D_INFO | EFI_D_LOAD, "Table of MPIDRs: 0x%llx, %u cores\n", Table.Base, Table.Count));
+}
+
+//
 // SiliconNT: the logo m1n1 copied from the screen (AppleDTLib.h, AppleGetBootLogo).
 // Its memory stays where the loader put it, as boot services data like the table
 // of interrupt numbers: the boot manager draws from it, and Windows gets a copy
@@ -199,13 +218,14 @@ STATIC VOID PublishBootInfo(IN struct boot_args *BootArgs, OUT APPLE_BOOT_INFO *
 
 //
 // SiliconNT: reserve the boot arguments, the device tree, the table of interrupt
-// numbers, the logo and the boot disk image.
+// numbers, the table of MPIDRs, the logo and the boot disk image.
 //
 STATIC VOID ReserveLoaderRanges(IN CONST APPLE_BOOT_INFO *Info)
 {
     ReserveLoaderRange((UINTN)Info->BootArgs, sizeof(struct boot_args), EfiBootServicesData);
     ReserveLoaderRange((UINTN)Info->DeviceTree, Info->DeviceTreeSize, EfiBootServicesData);
     ReserveAicToGic(Info);
+    ReserveCoreMpidr(Info);
     ReserveBootLogo(Info);
     ReserveBootRamdisk(Info);
 }

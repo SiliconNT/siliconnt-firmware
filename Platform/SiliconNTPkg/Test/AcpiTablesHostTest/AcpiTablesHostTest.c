@@ -78,8 +78,32 @@ ReadMachine (
   return UNIT_TEST_PASSED;
 }
 
+STATIC CONST UINT8  mDepOnSmc[] = {
+  0x08, '_', 'D', 'E', 'P', 0x12, 0x06, 0x01, 'S', 'M', 'C', '0'
+};
+
+// How many times Needle is in Data
+STATIC
+UINTN
+CountOf (
+  IN CONST UINT8  *Data,
+  IN UINTN        Size,
+  IN CONST UINT8  *Needle,
+  IN UINTN        NeedleSize
+  )
+{
+  UINTN  Count = 0;
+  UINTN  At;
+
+  for (At = 0; At + NeedleSize <= Size; At++) {
+    Count += CompareMem (Data + At, Needle, NeedleSize) == 0;
+  }
+
+  return Count;
+}
+
 /**
-  The three nodes of a tree, all made.
+  The three nodes of a tree, all made; MTP0 depends on SMC0.
 **/
 STATIC
 UNIT_TEST_STATUS
@@ -95,6 +119,7 @@ FindNodes (
   UT_ASSERT_EQUAL (mSmc.Outcome, CoprocessorNodeMade);
   DescribeAns (Info->DeviceTree, &mAns.Node, &mAnsDevice);
   DescribeMtpNode (Info, &mMtpBuffers, &mMtp);
+  MtpStartsAfterSmc (&mMtp, &mSmc);
   return UNIT_TEST_PASSED;
 }
 
@@ -667,6 +692,8 @@ NodesOfM4 (
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
   Status = NodeIs (&mSmc.Dsdt, M4_SMC_RESOURCES "55 properties");
   UT_ASSERT_EQUAL (Status, UNIT_TEST_PASSED);
+  // Name (_DEP, Package () { SMC0 }) as iasl makes it, once: in MTP0
+  UT_ASSERT_EQUAL (CountOf (mTable, Size, mDepOnSmc, sizeof (mDepOnSmc)), 1);
   Status = STRINGS_ARE (
              &mAnsDevice.Dsdt,
              "memory-names",

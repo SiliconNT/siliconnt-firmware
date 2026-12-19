@@ -398,6 +398,11 @@ AcpiPlatformEntryPoint (
     Devices[DeviceCount++] = &mSmc.Dsdt;
   }
 
+  MtpStartsAfterSmc (&mMtp, &mSmc);
+  if (mMtp.Dsdt.DependsOn != NULL) {
+    DEBUG ((DEBUG_INFO, "AcpiPlatformDxe: MTP0 _DEP %a\n", mMtp.Dsdt.DependsOn));
+  }
+
   //
   // Build. Tables lists them in the order they are installed in.
   //

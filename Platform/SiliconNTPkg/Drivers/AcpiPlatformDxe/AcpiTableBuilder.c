@@ -315,6 +315,7 @@ Dbg2Build (
 //             ...
 //           }
 //         })
+//         Name (_DEP, Package () { <name> })        when it depends on a device
 //       }
 //     }
 //   }
@@ -544,6 +545,7 @@ PutDevice (
   )
 {
   UINTN  Start = BeginDevice (Writer, Device->Name);
+  UINTN  DepStart;
 
   AmlPutName (Writer, "_HID");
   AmlPutString (Writer, Device->Hid);
@@ -555,6 +557,13 @@ PutDevice (
   PutResources (Writer, Device);
   AmlPutName (Writer, "_DSD");
   PutProperties (Writer, Device);
+  if (Device->DependsOn != NULL) {
+    AmlPutName (Writer, "_DEP");
+    DepStart = BeginPackage (Writer, 1);
+    AmlPutNameSeg (Writer, Device->DependsOn);
+    AmlEnd (Writer, DepStart);
+  }
+
   AmlEnd (Writer, Start);
 }
 

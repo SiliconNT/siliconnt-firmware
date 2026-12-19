@@ -221,3 +221,14 @@ FindSmcNode (
     DescribeNode (Info, "SMC0", DSDT_SMC_HID, mSmcPaths, ARRAY_SIZE (mSmcPaths), NULL, Node);
   }
 }
+
+VOID
+MtpStartsAfterSmc (
+  IN OUT COPROCESSOR_NODE        *Mtp,
+  IN     CONST COPROCESSOR_NODE  *Smc
+  )
+{
+  if ((Mtp->Outcome == CoprocessorNodeMade) && (Smc->Outcome == CoprocessorNodeMade)) {
+    Mtp->Dsdt.DependsOn = Smc->Dsdt.Name;
+  }
+}

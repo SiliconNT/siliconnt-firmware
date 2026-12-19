@@ -391,6 +391,10 @@
   # and the FADT
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   SiliconNTPkg/Drivers/AcpiPlatformDxe/AcpiPlatformDxe.inf
+  # The logo iBoot drew, handed over by the loader, for BootLogoLib to draw where
+  # it was, and the BGRT from it: Windows draws the same logo in the same place
+  AppleSiliconPkg/Drivers/BootLogoDxe/BootLogoDxe.inf
+  MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
   MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
   AppleSiliconPkg/Drivers/SmbiosInfoDxe/SmbiosInfoDxe.inf
 

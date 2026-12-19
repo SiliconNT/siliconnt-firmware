@@ -1,0 +1,34 @@
+## @file
+#  The logo for Mu's BootLogoLib, through EDKII_PLATFORM_LOGO_PROTOCOL: the one
+#  iBoot drew, which the loader hands over, with the place it had on the screen.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = BootLogoDxe
+  FILE_GUID                      = 2E6C3B1D-6A0C-4B57-9C0E-5D0B6F0C7A41
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = BootLogoDxeInitialize
+
+[Sources]
+  BootLogoDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleDTLib
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEdkiiPlatformLogoProtocolGuid    ## PRODUCES
+
+[Depex]
+  TRUE

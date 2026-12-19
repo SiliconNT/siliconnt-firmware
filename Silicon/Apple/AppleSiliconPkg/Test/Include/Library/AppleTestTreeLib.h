@@ -21,7 +21,8 @@
   whose Depth is one more. Edits change properties of /device-tree, of /chosen and
   of the nodes of the lists, /chosen/memory-map among them: a property is left
   out (Value NULL), or it has this value, added when the node has no such
-  property. An edit of "name" changes the value only.
+  property. An edit of "name" changes the value only. Edits of /cpus/cpu<n> only
+  add properties.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/

@@ -388,6 +388,65 @@ typedef struct
 RETURN_STATUS AppleGetCoreMpidr(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_CORE_MPIDR *Table);
 
 //
+// SiliconNT: the logo. iBoot draws the machine's logo on the screen before it
+// starts m1n1. m1n1 copies it from the screen: the smallest rectangle that holds
+// every pixel that is not black. The loader puts the copy into guest memory and
+// names it in the "BootLogo" property of /chosen/memory-map: base and size in
+// bytes, two 64-bit values, like "AICToGIC". The firmware draws it where it was
+// and describes it to Windows, so the same picture stays in the same place
+// (SiliconNT docs/design/display.md).
+//
+// The copy, version 1, little-endian:
+//
+//   offset 0   version, 32 bits: 1
+//   offset 4   x of its top left corner on the screen, 32 bits
+//   offset 8   y of its top left corner on the screen, 32 bits
+//   offset 12  width in pixels, 32 bits
+//   offset 16  height in pixels, 32 bits
+//   offset 20  width * height pixels, row after row from the top: blue, green,
+//              red and 0, a byte each (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)
+//
+// The size the property gives is 20 + 4 * width * height bytes.
+//
+// A loader of an older build, or a screen that was black, hands over no logo.
+//
+#define APPLE_BOOT_LOGO_VERSION  1
+
+// What the copy starts with; the pixels follow
+typedef struct
+{
+    UINT32 Version;
+    UINT32 X;
+    UINT32 Y;
+    UINT32 Width;
+    UINT32 Height;
+} APPLE_BOOT_LOGO_HEADER;
+
+typedef struct
+{
+    UINT64                 Base;    // what the property says
+    UINT64                 Size;
+    APPLE_BOOT_LOGO_HEADER Header;  // what the copy says
+    CONST UINT32           *Pixels; // NULL unless RETURN_SUCCESS
+} APPLE_BOOT_LOGO;
+
+//
+// Reads the logo. Logo->Pixels points into the memory the loader filled; the
+// entry code keeps that memory as boot services data.
+//
+// RETURN_SUCCESS              *Logo is the logo.
+// RETURN_NOT_FOUND            There is no "BootLogo" property of 16 bytes: no
+//                             logo. *Logo is all 0.
+// RETURN_INCOMPATIBLE_VERSION The version is not APPLE_BOOT_LOGO_VERSION. *Logo
+//                             holds Base, Size and Header.
+// RETURN_BAD_BUFFER_SIZE      The size is not what width and height give. *Logo
+//                             holds Base, Size and Header.
+//
+// With any status but RETURN_SUCCESS the caller goes on as if there were no logo.
+//
+RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LOGO *Logo);
+
+//
 // SiliconNT: the internal disk controller (ANS), the node /arm-io/ans, and the
 // SART that filters its DMA, /arm-io/sart-ans (the paths m1n1 takes, src/nvme.c).
 // What a driver of the controller has to be told: three register ranges and two
@@ -474,22 +533,32 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 //   entry of the power manager's "reg" and an offset into it. The register is
 //
 //     that "reg" entry (through "ranges" of /arm-io) + the offset
-//       + die * 0x20_0000_0000 + addr_offset (byte 10) * 8
+//       + die * the distance between dies + addr_offset (byte 10) * 8
 //
 //   Without "ps-regs" the table is "ps-groups", the group is the high 8 bits of
 //   the 32-bit value at byte 16 of the entry and the last term its low 24 bits.
 //   The die is bits 28-31 of the first value of "clock-gates" of /arm-io/ans;
-//   when that is empty or missing, bits 37-38 of Ans->Nvme.Base.
+//   when that is empty or missing, Ans->Nvme.Base divided by the distance between
+//   dies. The distance is the 64-bit "die-stride" of the power manager. Without
+//   it, a core on die n ("die-id" of /cpus/cpu<k>) and the core in the same place
+//   on die 0 (bits 0-10 of "reg") are found, and the distance is how far apart
+//   the first values of their "cpu-impl-reg" are, divided by n; 0 when no core is
+//   off die 0.
 //
 // Ans is what AppleGetAns() read. With any status but RETURN_SUCCESS, *Pmgr is
 // all 0 and no disk controller is described.
 //
 // RETURN_NOT_FOUND          No power manager node; it has no "reg", no "devices",
 //                           or neither "ps-regs" nor "ps-groups" with a value; no
-//                           entry named "ANS" or "ANS2".
+//                           entry named "ANS" or "ANS2". Without "die-stride": no
+//                           /cpus; no core on die 0 in the place of the first core
+//                           off die 0; one of the two has no "reg" or no
+//                           "cpu-impl-reg".
 // RETURN_INVALID_PARAMETER  "devices", "ps-regs" or "clock-gates" is not a whole
 //                           number of entries; the entry's group is not in the
-//                           table, or names an entry past the end of "reg".
+//                           table, or names an entry past the end of "reg";
+//                           "die-stride" is not 64 bits; "die-id" or "reg" of a
+//                           core is not 32 bits, "cpu-impl-reg" shorter than 64.
 //
 RETURN_STATUS AppleGetAnsPmgr(IN CONST APPLE_BOOT_INFO *Info, IN CONST APPLE_ANS *Ans, OUT APPLE_MMIO_RANGE *Pmgr);
 

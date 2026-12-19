@@ -275,10 +275,10 @@ BuildMachine (
   Number ("#size-cells", 0);
   Text ("name", "cpus");
   for (Index = 0; Index < Machine->CpuCount; Index++) {
-    Node ((Machine->Cpus[Index].L2CacheSize != 0) ? 7 : 6, 0);
+    AsciiSPrint (CpuName, sizeof (CpuName), "cpu%u", Machine->Cpus[Index].Number);
+    Node (((Machine->Cpus[Index].L2CacheSize != 0) ? 7 : 6) + EditedProperties (Machine, CpuName, NULL, 0, FALSE), 0);
     Text ("cluster-type", Machine->Cpus[Index].Class);
     Number ("cpu-id", Machine->Cpus[Index].Number);
-    AsciiSPrint (CpuName, sizeof (CpuName), "cpu%u", Machine->Cpus[Index].Number);
     Text ("name", CpuName);
     Text ("state", Machine->Cpus[Index].State);
     Text ("device_type", "cpu");
@@ -286,6 +286,7 @@ BuildMachine (
     if (Machine->Cpus[Index].L2CacheSize != 0) {
       Number ("l2-cache-size", Machine->Cpus[Index].L2CacheSize);
     }
+    EditedProperties (Machine, CpuName, NULL, 0, TRUE);
   }
 
   Node (4, NodeCount (Machine->ArmIoNodes, 0, Machine->ArmIoNodeCount));

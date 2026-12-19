@@ -24,6 +24,7 @@
 [LibraryClasses]
   AppleDTLib
   DebugLib
+  MemoryAllocationLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 

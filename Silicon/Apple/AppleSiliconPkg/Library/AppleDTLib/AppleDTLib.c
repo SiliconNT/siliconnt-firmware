@@ -426,6 +426,36 @@ RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_
     return RETURN_SUCCESS;
 }
 
+// SiliconNT: the logo m1n1 copied from the screen; see AppleDTLib.h
+RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LOGO *Logo)
+{
+    struct memmap Entry;
+    CONST UINT32  *Words;
+
+    ZeroMem(Logo, sizeof(*Logo));
+
+    if(RETURN_ERROR(ReadMemoryMapEntry(Info, "BootLogo", &Entry)))
+    {
+        return RETURN_NOT_FOUND;
+    }
+
+    Words         = (CONST UINT32 *)(UINTN)Entry.addr;
+    Logo->Base    = Entry.addr;
+    Logo->Size    = Entry.size;
+    Logo->Version = Words[0];
+    if(Logo->Version != APPLE_BOOT_LOGO_VERSION || Entry.size != 20 + 4 * (UINT64)Words[3] * Words[4])
+    {
+        return RETURN_INCOMPATIBLE_VERSION;
+    }
+
+    Logo->X      = Words[1];
+    Logo->Y      = Words[2];
+    Logo->Width  = Words[3];
+    Logo->Height = Words[4];
+    Logo->Pixels = &Words[5];
+    return RETURN_SUCCESS;
+}
+
 // SiliconNT: binary search, the numbers being strictly ascending; see AppleDTLib.h
 RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 Aic, OUT UINT32 *Gic)
 {

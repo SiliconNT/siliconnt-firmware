@@ -1,0 +1,32 @@
+## @file
+#  BootLogoLib for the boot manager: the logo iBoot drew, which the loader hands
+#  over, goes back on the screen where it was and is registered for the BGRT. No
+#  progress bar.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = AppleBootLogoLib
+  FILE_GUID       = 2E6C3B1D-6A0C-4B57-9C0E-5D0B6F0C7A41
+  MODULE_TYPE     = DXE_DRIVER
+  VERSION_STRING  = 1.0
+  LIBRARY_CLASS   = BootLogoLib|DXE_DRIVER UEFI_APPLICATION
+
+[Sources]
+  BootLogoLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleDTLib
+  DebugLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid    ## CONSUMES
+  gEdkiiBootLogo2ProtocolGuid       ## SOMETIMES_CONSUMES

@@ -243,7 +243,8 @@
   # Boot manager and console
   UefiBootManagerLib|MdeModulePkg/Library/UefiBootManagerLib/UefiBootManagerLib.inf
   PlatformBootManagerLib|ArmPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
-  BootLogoLib|MdeModulePkg/Library/BootLogoLib/BootLogoLib.inf
+  # The logo iBoot drew, handed over by the loader, where it was; no progress bar
+  BootLogoLib|AppleSiliconPkg/Library/BootLogoLib/BootLogoLib.inf
   CapsuleLib|MdeModulePkg/Library/DxeCapsuleLibNull/DxeCapsuleLibNull.inf
   CustomizedDisplayLib|MdeModulePkg/Library/CustomizedDisplayLib/CustomizedDisplayLib.inf
   FrameBufferBltLib|MdeModulePkg/Library/FrameBufferBltLib/FrameBufferBltLib.inf
@@ -391,6 +392,9 @@
   # and the FADT
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   SiliconNTPkg/Drivers/AcpiPlatformDxe/AcpiPlatformDxe.inf
+  # The BGRT, from the logo BootLogoLib registers: Windows draws the same logo
+  # in the same place
+  MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
   MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
   AppleSiliconPkg/Drivers/SmbiosInfoDxe/SmbiosInfoDxe.inf
 

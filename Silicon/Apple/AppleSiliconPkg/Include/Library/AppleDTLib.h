@@ -339,6 +339,58 @@ RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_
 RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 Aic, OUT UINT32 *Gic);
 
 //
+// SiliconNT: the logo. iBoot draws the machine's logo on the screen before it
+// starts m1n1. m1n1 copies it from the screen: the smallest rectangle that holds
+// every pixel that is not black. The loader puts the copy into guest memory and
+// names it in the "BootLogo" property of /chosen/memory-map: base and size in
+// bytes, two 64-bit values, like "AICToGIC". The firmware draws it where it was
+// and describes it to Windows, so the same picture stays in the same place
+// (SiliconNT docs/design/display.md).
+//
+// The copy, version 1, little-endian:
+//
+//   offset 0   version, 32 bits: 1
+//   offset 4   x of its top left corner on the screen, 32 bits
+//   offset 8   y of its top left corner on the screen, 32 bits
+//   offset 12  width in pixels, 32 bits
+//   offset 16  height in pixels, 32 bits
+//   offset 20  width * height pixels, row after row from the top: blue, green,
+//              red and 0, a byte each (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)
+//
+// The size the property gives is 20 + 4 * width * height bytes.
+//
+// A loader of an older build, or a screen that was black, hands over no logo.
+//
+#define APPLE_BOOT_LOGO_VERSION  1
+
+typedef struct
+{
+    UINT64       Base;      // what the property says
+    UINT64       Size;
+    UINT32       Version;   // what the copy says
+    UINT32       X;
+    UINT32       Y;
+    UINT32       Width;
+    UINT32       Height;
+    CONST UINT32 *Pixels;   // NULL unless RETURN_SUCCESS
+} APPLE_BOOT_LOGO;
+
+//
+// Reads the logo. Logo->Pixels points into the memory the loader filled; the
+// entry code keeps that memory as boot services data.
+//
+// RETURN_SUCCESS              *Logo is the logo.
+// RETURN_NOT_FOUND            There is no "BootLogo" property of 16 bytes: no
+//                             logo. *Logo is all 0.
+// RETURN_INCOMPATIBLE_VERSION The version is not APPLE_BOOT_LOGO_VERSION, or the
+//                             size is not what width and height give. *Logo
+//                             holds Base, Size and Version.
+//
+// With any status but RETURN_SUCCESS the caller goes on as if there were no logo.
+//
+RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LOGO *Logo);
+
+//
 // SiliconNT: the internal disk controller (ANS), the node /arm-io/ans, and the
 // SART that filters its DMA, /arm-io/sart-ans (the paths m1n1 takes, src/nvme.c).
 // What a driver of the controller has to be told: three register ranges and two

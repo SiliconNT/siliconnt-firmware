@@ -891,7 +891,7 @@ STATIC RETURN_STATUS ReadCorePlace(IN dt_node_t *Node, OUT UINT32 *Die, OUT UINT
 }
 
 // The first value of a core's "cpu-impl-reg": where its registers are
-STATIC RETURN_STATUS ReadCoreRegisters(IN dt_node_t *Node, OUT UINT64 *Impl)
+STATIC RETURN_STATUS ReadCoreImplReg(IN dt_node_t *Node, OUT UINT64 *Impl)
 {
     size_t Length = 0;
     VOID   *Data  = dt_prop(Node, "cpu-impl-reg", &Length);
@@ -912,19 +912,23 @@ STATIC RETURN_STATUS ReadCoreRegisters(IN dt_node_t *Node, OUT UINT64 *Impl)
 static int FindCoreOffDie0(void *a, dt_node_t *Node, int Depth)
 {
     DIE_WALK *Walk = a;
+    UINT32   Die;
+    UINT32   Place;
 
     if(Depth != 1)
     {
         return 0;
     }
-    Walk->Status = ReadCorePlace(Node, &Walk->Die, &Walk->Place);
-    if(!RETURN_ERROR(Walk->Status) && Walk->Die == 0)
+    Walk->Status = ReadCorePlace(Node, &Die, &Place);
+    if(!RETURN_ERROR(Walk->Status) && Die == 0)
     {
         return 0;
     }
     if(!RETURN_ERROR(Walk->Status))
     {
-        Walk->Status = ReadCoreRegisters(Node, &Walk->Impl);
+        Walk->Die    = Die;
+        Walk->Place  = Place;
+        Walk->Status = ReadCoreImplReg(Node, &Walk->Impl);
     }
     return 1;
 }
@@ -948,7 +952,7 @@ static int FindCoreOnDie0(void *a, dt_node_t *Node, int Depth)
     if(!RETURN_ERROR(Walk->Status))
     {
         Walk->Found  = TRUE;
-        Walk->Status = ReadCoreRegisters(Node, &Walk->Impl0);
+        Walk->Status = ReadCoreImplReg(Node, &Walk->Impl0);
     }
     return 1;
 }

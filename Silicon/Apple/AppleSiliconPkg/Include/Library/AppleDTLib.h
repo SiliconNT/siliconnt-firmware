@@ -363,16 +363,22 @@ RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 
 //
 #define APPLE_BOOT_LOGO_VERSION  1
 
+// What the copy starts with; the pixels follow
 typedef struct
 {
-    UINT64       Base;      // what the property says
-    UINT64       Size;
-    UINT32       Version;   // what the copy says
-    UINT32       X;
-    UINT32       Y;
-    UINT32       Width;
-    UINT32       Height;
-    CONST UINT32 *Pixels;   // NULL unless RETURN_SUCCESS
+    UINT32 Version;
+    UINT32 X;
+    UINT32 Y;
+    UINT32 Width;
+    UINT32 Height;
+} APPLE_BOOT_LOGO_HEADER;
+
+typedef struct
+{
+    UINT64                 Base;    // what the property says
+    UINT64                 Size;
+    APPLE_BOOT_LOGO_HEADER Header;  // what the copy says
+    CONST UINT32           *Pixels; // NULL unless RETURN_SUCCESS
 } APPLE_BOOT_LOGO;
 
 //
@@ -382,9 +388,10 @@ typedef struct
 // RETURN_SUCCESS              *Logo is the logo.
 // RETURN_NOT_FOUND            There is no "BootLogo" property of 16 bytes: no
 //                             logo. *Logo is all 0.
-// RETURN_INCOMPATIBLE_VERSION The version is not APPLE_BOOT_LOGO_VERSION, or the
-//                             size is not what width and height give. *Logo
-//                             holds Base, Size and Version.
+// RETURN_INCOMPATIBLE_VERSION The version is not APPLE_BOOT_LOGO_VERSION. *Logo
+//                             holds Base, Size and Header.
+// RETURN_BAD_BUFFER_SIZE      The size is not what width and height give. *Logo
+//                             holds Base, Size and Header.
 //
 // With any status but RETURN_SUCCESS the caller goes on as if there were no logo.
 //

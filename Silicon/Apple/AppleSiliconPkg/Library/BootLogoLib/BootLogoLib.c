@@ -49,10 +49,12 @@ BootLogoEnableLogo (
   if (RETURN_ERROR (Status)) {
     DEBUG ((
       DEBUG_ERROR,
-      "BootLogoLib: the logo at 0x%llx, size 0x%llx, version %u, is not used: %r\n",
+      "BootLogoLib: the logo at 0x%llx, size 0x%llx, version %u, %u x %u pixels, is not used: %r\n",
       Logo.Base,
       Logo.Size,
-      Logo.Version,
+      Logo.Header.Version,
+      Logo.Header.Width,
+      Logo.Header.Height,
       Status
       ));
     return EFI_UNSUPPORTED;
@@ -71,14 +73,22 @@ BootLogoEnableLogo (
                              EfiBltBufferToVideo,
                              0,
                              0,
-                             Logo.X,
-                             Logo.Y,
-                             Logo.Width,
-                             Logo.Height,
+                             Logo.Header.X,
+                             Logo.Header.Y,
+                             Logo.Header.Width,
+                             Logo.Header.Height,
                              0
                              );
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "BootLogoLib: the logo, %u x %u at %u, %u, is not drawn: %r\n", Logo.Width, Logo.Height, Logo.X, Logo.Y, Status));
+    DEBUG ((
+      DEBUG_ERROR,
+      "BootLogoLib: the logo, %u x %u at %u, %u, is not drawn: %r\n",
+      Logo.Header.Width,
+      Logo.Header.Height,
+      Logo.Header.X,
+      Logo.Header.Y,
+      Status
+      ));
     return Status;
   }
 
@@ -93,10 +103,10 @@ BootLogoEnableLogo (
     Status = BootLogo2->SetBootLogo (
                           BootLogo2,
                           (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)Logo.Pixels,
-                          Logo.X,
-                          Logo.Y,
-                          Logo.Width,
-                          Logo.Height
+                          Logo.Header.X,
+                          Logo.Header.Y,
+                          Logo.Header.Width,
+                          Logo.Header.Height
                           );
   }
 

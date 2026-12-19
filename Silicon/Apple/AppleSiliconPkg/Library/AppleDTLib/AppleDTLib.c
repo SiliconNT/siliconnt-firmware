@@ -429,8 +429,8 @@ RETURN_STATUS AppleGetAicToGic(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_AIC_TO_
 // SiliconNT: the logo m1n1 copied from the screen; see AppleDTLib.h
 RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LOGO *Logo)
 {
-    struct memmap Entry;
-    CONST UINT32  *Words;
+    struct memmap                Entry;
+    CONST APPLE_BOOT_LOGO_HEADER *Header;
 
     ZeroMem(Logo, sizeof(*Logo));
 
@@ -439,20 +439,20 @@ RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LO
         return RETURN_NOT_FOUND;
     }
 
-    Words         = (CONST UINT32 *)(UINTN)Entry.addr;
-    Logo->Base    = Entry.addr;
-    Logo->Size    = Entry.size;
-    Logo->Version = Words[0];
-    if(Logo->Version != APPLE_BOOT_LOGO_VERSION || Entry.size != 20 + 4 * (UINT64)Words[3] * Words[4])
+    Header       = (CONST APPLE_BOOT_LOGO_HEADER *)(UINTN)Entry.addr;
+    Logo->Base   = Entry.addr;
+    Logo->Size   = Entry.size;
+    Logo->Header = *Header;
+    if(Header->Version != APPLE_BOOT_LOGO_VERSION)
     {
         return RETURN_INCOMPATIBLE_VERSION;
     }
+    if(Entry.size != sizeof(*Header) + sizeof(UINT32) * (UINT64)Header->Width * Header->Height)
+    {
+        return RETURN_BAD_BUFFER_SIZE;
+    }
 
-    Logo->X      = Words[1];
-    Logo->Y      = Words[2];
-    Logo->Width  = Words[3];
-    Logo->Height = Words[4];
-    Logo->Pixels = &Words[5];
+    Logo->Pixels = (CONST UINT32 *)(Header + 1);
     return RETURN_SUCCESS;
 }
 

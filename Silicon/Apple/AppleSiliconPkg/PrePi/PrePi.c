@@ -154,14 +154,15 @@ STATIC VOID ReserveBootLogo(IN CONST APPLE_BOOT_INFO *Info)
     if(RETURN_ERROR(Status)) {
         DEBUG(
             (EFI_D_INFO | EFI_D_LOAD | EFI_D_ERROR,
-            "Logo not used, going on without: base 0x%llx, size 0x%llx, version %u, not %u, or a size its width and height do not give\n",
-            Logo.Base, Logo.Size, Logo.Version, APPLE_BOOT_LOGO_VERSION));
+            "Logo not used, going on without: base 0x%llx, size 0x%llx, version %u (this firmware reads %u), %u x %u pixels: %r\n",
+            Logo.Base, Logo.Size, Logo.Header.Version, APPLE_BOOT_LOGO_VERSION,
+            Logo.Header.Width, Logo.Header.Height, Status));
         return;
     }
     DEBUG(
         (EFI_D_INFO | EFI_D_LOAD,
         "Logo: 0x%llx, %u x %u pixels at %u, %u\n",
-        Logo.Base, Logo.Width, Logo.Height, Logo.X, Logo.Y));
+        Logo.Base, Logo.Header.Width, Logo.Header.Height, Logo.Header.X, Logo.Header.Y));
 }
 
 //

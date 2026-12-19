@@ -425,12 +425,14 @@ RETURN_STATUS AppleGetAnsSartVersion(IN CONST APPLE_BOOT_INFO *Info, OUT UINT32 
 //   entry of the power manager's "reg" and an offset into it. The register is
 //
 //     that "reg" entry (through "ranges" of /arm-io) + the offset
-//       + die * 0x20_0000_0000 + addr_offset (byte 10) * 8
+//       + die * the distance between dies + addr_offset (byte 10) * 8
 //
 //   Without "ps-regs" the table is "ps-groups", the group is the high 8 bits of
 //   the 32-bit value at byte 16 of the entry and the last term its low 24 bits.
 //   The die is bits 28-31 of the first value of "clock-gates" of /arm-io/ans;
-//   when that is empty or missing, bits 37-38 of Ans->Nvme.Base.
+//   when that is empty or missing, Ans->Nvme.Base divided by the distance between
+//   dies. The distance is the 64-bit "die-stride" of the power manager; m1n1's
+//   0x20_0000_0000 when there is none.
 //
 // Ans is what AppleGetAns() read. With any status but RETURN_SUCCESS, *Pmgr is
 // all 0 and no disk controller is described.

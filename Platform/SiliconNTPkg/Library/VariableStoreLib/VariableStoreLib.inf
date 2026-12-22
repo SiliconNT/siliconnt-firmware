@@ -1,0 +1,52 @@
+## @file
+#  The variable store VariableRuntimeDxe works on, with the variables of the file
+#  the loader has read. Linked into that driver as a NULL library: the constructor
+#  runs before the driver looks for its store. See VariableStoreLib.c.
+#
+#  The choice of the slot of the file is uefivar/core of siliconnt-drivers (MIT),
+#  the submodule of AnsBlockIoDxe, built from there as it is.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = VariableStoreLib
+  FILE_GUID                      = 3d0c1e52-8a47-4f0b-9b6e-c2175d7e4a93
+  MODULE_TYPE                    = DXE_RUNTIME_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = NULL|DXE_RUNTIME_DRIVER
+  CONSTRUCTOR                    = VariableStoreLibConstructor
+
+[Sources]
+  FillVariableStore.c
+  FillVariableStore.h
+  VariableStoreLib.c
+  ../../Drivers/AnsBlockIoDxe/siliconnt-drivers/coproc/coproc_env.h
+  ../../Drivers/AnsBlockIoDxe/siliconnt-drivers/uefivar/core/uefivar.c
+  ../../Drivers/AnsBlockIoDxe/siliconnt-drivers/uefivar/core/uefivar.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  AppleSiliconPkg/AppleSiliconPkg.dec
+
+[LibraryClasses]
+  AppleDTLib
+  BaseMemoryLib
+  CompilerIntrinsicsLib
+  DebugLib
+  PcdLib
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gEfiVariableArchProtocolGuid                                  ## NOTIFY
+
+[Guids]
+  gEfiAuthenticatedVariableGuid                                 ## PRODUCES ## GUID # Signature of the store
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableStoreSize           ## CONSUMES
+  gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvStoreReserved  ## PRODUCES

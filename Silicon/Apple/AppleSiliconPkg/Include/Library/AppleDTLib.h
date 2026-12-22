@@ -447,6 +447,29 @@ typedef struct
 RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LOGO *Logo);
 
 //
+// SiliconNT: what the loader hands over for the UEFI variables, which are kept in
+// a file on the partition SILICONNT (SiliconNT docs/design/firmware.md). Two
+// properties of /chosen/memory-map, each base and size in bytes, two 64-bit
+// values, like "AICToGIC"; each base is the start of a page:
+//
+//   "UEFIVars"            the content of the file, both slots
+//                         (siliconnt-drivers, uefivar/core/uefivar.h). A slot the
+//                         loader could not read is all 0. Not there without the
+//                         file, or when neither slot could be read
+//   "SiliconNTPartition"  the 16 bytes the GPT has as the unique GUID of the
+//                         partition, an EFI_GUID. Not there when the loader was
+//                         not told the partition
+//
+// The entry code keeps both as boot services data.
+//
+// RETURN_SUCCESS              *Base and *Size are what the property says.
+// RETURN_NOT_FOUND            There is no such property. *Base and *Size are 0.
+// RETURN_INVALID_PARAMETER    It is not 16 bytes long. *Base and *Size are 0.
+//
+RETURN_STATUS AppleGetUefiVars(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size);
+RETURN_STATUS AppleGetSiliconNTPartition(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size);
+
+//
 // SiliconNT: the internal disk controller (ANS), the node /arm-io/ans, and the
 // SART that filters its DMA, /arm-io/sart-ans (the paths m1n1 takes, src/nvme.c).
 // What a driver of the controller has to be told: three register ranges and two

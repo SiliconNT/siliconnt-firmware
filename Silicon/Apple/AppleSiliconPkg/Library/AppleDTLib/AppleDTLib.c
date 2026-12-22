@@ -486,6 +486,30 @@ RETURN_STATUS AppleGetBootLogo(IN CONST APPLE_BOOT_INFO *Info, OUT APPLE_BOOT_LO
     return RETURN_SUCCESS;
 }
 
+// SiliconNT: the file with the UEFI variables; see AppleDTLib.h
+RETURN_STATUS AppleGetUefiVars(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size)
+{
+    struct memmap Entry;
+    RETURN_STATUS Status;
+
+    Status = ReadMemoryMapEntry(Info, "UEFIVars", &Entry);
+    *Base = Entry.addr;
+    *Size = Entry.size;
+    return Status;
+}
+
+// SiliconNT: the GUID of the partition the file is on; see AppleDTLib.h
+RETURN_STATUS AppleGetSiliconNTPartition(IN CONST APPLE_BOOT_INFO *Info, OUT UINT64 *Base, OUT UINT64 *Size)
+{
+    struct memmap Entry;
+    RETURN_STATUS Status;
+
+    Status = ReadMemoryMapEntry(Info, "SiliconNTPartition", &Entry);
+    *Base = Entry.addr;
+    *Size = Entry.size;
+    return Status;
+}
+
 // SiliconNT: binary search, the numbers being strictly ascending; see AppleDTLib.h
 RETURN_STATUS AppleFindGicInterrupt(IN CONST APPLE_AIC_TO_GIC *Table, IN UINT32 Aic, OUT UINT32 *Gic)
 {

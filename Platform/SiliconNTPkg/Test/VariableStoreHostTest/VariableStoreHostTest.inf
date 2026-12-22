@@ -1,0 +1,35 @@
+## @file
+# Host-based unit tests of the variable store VariableStoreLib makes
+#
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION     = 0x00010005
+  BASE_NAME       = VariableStoreHostTest
+  FILE_GUID       = 91B4E7D2-5C06-4E3A-A8F1-0D62C7B93E45
+  MODULE_TYPE     = HOST_APPLICATION
+  VERSION_STRING  = 1.0
+
+#
+#  VALID_ARCHITECTURES           = X64
+#
+
+[Sources]
+  VariableStoreHostTest.c
+  ../../Library/VariableStoreLib/FillVariableStore.c
+  ../../Library/VariableStoreLib/FillVariableStore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  UnitTestFrameworkPkg/UnitTestFrameworkPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  UnitTestLib
+
+[Guids]
+  gEfiAuthenticatedVariableGuid

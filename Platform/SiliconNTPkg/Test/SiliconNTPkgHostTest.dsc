@@ -25,3 +25,4 @@
 
 [Components]
   SiliconNTPkg/Test/AcpiTablesHostTest/AcpiTablesHostTest.inf
+  SiliconNTPkg/Test/VariableStoreHostTest/VariableStoreHostTest.inf

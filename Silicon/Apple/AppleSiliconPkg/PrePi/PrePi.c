@@ -185,6 +185,34 @@ STATIC VOID ReserveBootLogo(IN CONST APPLE_BOOT_INFO *Info)
 }
 
 //
+// SiliconNT: the file with the UEFI variables and the GUID of the partition it is
+// on (AppleDTLib.h, AppleGetUefiVars). Their memory stays where the loader put it,
+// as boot services data: the variable driver copies the variables into memory of
+// its own, and nothing needs either once Windows runs.
+//
+// Without the file the firmware starts with no variables.
+//
+STATIC VOID ReserveUefiVars(IN CONST APPLE_BOOT_INFO *Info)
+{
+    UINT64 Base;
+    UINT64 Size;
+
+    if(RETURN_ERROR(AppleGetSiliconNTPartition(Info, &Base, &Size))) {
+        DEBUG((EFI_D_INFO | EFI_D_LOAD, "Partition SILICONNT not known: /chosen/memory-map has no SiliconNTPartition entry\n"));
+    } else {
+        ReserveLoaderRange(Base, Size, EfiBootServicesData);
+        DEBUG((EFI_D_INFO | EFI_D_LOAD, "Partition SILICONNT: %g\n", (EFI_GUID *)(UINTN)Base));
+    }
+
+    if(RETURN_ERROR(AppleGetUefiVars(Info, &Base, &Size))) {
+        DEBUG((EFI_D_INFO | EFI_D_LOAD, "No variable file: /chosen/memory-map has no UEFIVars entry\n"));
+    } else {
+        ReserveLoaderRange(Base, Size, EfiBootServicesData);
+        DEBUG((EFI_D_INFO | EFI_D_LOAD, "Variable file: 0x%llx (size 0x%llx)\n", Base, Size));
+    }
+}
+
+//
 // SiliconNT: the boot arguments and the Apple device tree stay where the loader
 // put them. Tell everything that runs later where they are, and where the serial
 // port is, 0 when there is none (AppleGetBootInfo() in AppleDTLib reads this HOB;
@@ -218,7 +246,8 @@ STATIC VOID PublishBootInfo(IN struct boot_args *BootArgs, OUT APPLE_BOOT_INFO *
 
 //
 // SiliconNT: reserve the boot arguments, the device tree, the table of interrupt
-// numbers, the table of MPIDRs, the logo and the boot disk image.
+// numbers, the table of MPIDRs, the logo, what belongs to the UEFI variables and
+// the boot disk image.
 //
 STATIC VOID ReserveLoaderRanges(IN CONST APPLE_BOOT_INFO *Info)
 {
@@ -227,6 +256,7 @@ STATIC VOID ReserveLoaderRanges(IN CONST APPLE_BOOT_INFO *Info)
     ReserveAicToGic(Info);
     ReserveCoreMpidr(Info);
     ReserveBootLogo(Info);
+    ReserveUefiVars(Info);
     ReserveBootRamdisk(Info);
 }
 

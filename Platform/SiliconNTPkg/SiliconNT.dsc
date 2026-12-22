@@ -88,8 +88,12 @@
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F
   gEfiMdePkgTokenSpaceGuid.PcdReportStatusCodePropertyMask|0x07
 
-  # Variables live in RAM: there is no storage driver
+  # The variable driver works on a store in memory. VariableStoreLib makes it, from
+  # the file the loader has read
   gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|TRUE
+  # Room for many changes: each adds a variable at the end, and Mu tidies the store
+  # up only once while Windows runs
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableStoreSize|0x40000
   gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize|0x2000
   gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
 
@@ -147,6 +151,8 @@
   # M4). AcpiPlatformDxe reads it from the device tree and sets this for the
   # modules that build tables of their own later (the NFIT of RamDiskDxe).
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0
+  # Where the variable store is; VariableStoreLib sets it
+  gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvStoreReserved|0
 
 ################################################################################
 # Libraries
@@ -329,7 +335,13 @@
   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
   MdeModulePkg/Universal/CapsuleRuntimeDxe/CapsuleRuntimeDxe.inf
   MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
-  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
+  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf {
+    <LibraryClasses>
+      # Makes the variable store before the driver looks for it
+      NULL|SiliconNTPkg/Library/VariableStoreLib/VariableStoreLib.inf
+      # Can still allocate when the store has to be tidied up while Windows runs
+      MemoryAllocationLib|SiliconNTPkg/Library/VariableMemoryAllocationLib/VariableMemoryAllocationLib.inf
+  }
   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
   EmbeddedPkg/EmbeddedMonotonicCounter/EmbeddedMonotonicCounter.inf
   EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf

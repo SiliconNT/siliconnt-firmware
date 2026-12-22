@@ -1,0 +1,33 @@
+## @file
+#  MemoryAllocationLib for VariableRuntimeDxe, which also allocates after
+#  ExitBootServices(). See VariableMemoryAllocationLib.c.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = VariableMemoryAllocationLib
+  FILE_GUID                      = 7c25a9f4-1b3e-4d68-a0d7-58e9f36b2c10
+  MODULE_TYPE                    = DXE_RUNTIME_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = MemoryAllocationLib|DXE_RUNTIME_DRIVER
+  CONSTRUCTOR                    = VariableMemoryAllocationLibConstructor
+
+[Sources]
+  VariableMemoryAllocationLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  DebugLib
+  PcdLib
+  UefiBootServicesTableLib
+  UefiRuntimeLib
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize             ## CONSUMES
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableStoreSize           ## CONSUMES

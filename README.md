@@ -45,6 +45,7 @@ each of these is in `docs/findings/`.
 | `MU_BASECORE`, `Common/TIANO`, `Silicon/ARM/TIANO` | Microsoft's Project Mu repositories, unmodified submodules |
 | `Silicon/Apple/AppleSiliconPkg` | Code common to Apple silicon machines, taken from NTASP (see its `README.md`) |
 | `Platform/SiliconNTPkg` | The platform: build files, memory map, ACPI tables, the internal disk driver |
+| `Platform/SiliconNTPkg/Library/PlatformBootManagerLib` | The platform's part of the boot manager: the consoles, the hotkeys and the text on the boot screen. Taken from the library of the same name in the `ArmPkg` of `Silicon/ARM/TIANO`, without PCI, USB, capsules and the progress bar |
 | `Platform/SiliconNTPkg/Drivers/AnsBlockIoDxe/siliconnt-drivers` | SiliconNT's Windows drivers, a submodule. The internal disk driver is built on its disk controller core, `ans/core`, as it is there |
 
 ## Building
